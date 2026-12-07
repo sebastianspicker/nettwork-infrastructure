@@ -1,5 +1,7 @@
 # Nettwork
 
+> **Archived proof of concept.** This repository is no longer maintained and is provided "as is", without warranty or support. It shows that network inventory, cabling, racks and IP address management for a small organisation can be done with open-source software on iPhone, iPad and Mac, instead of buying a commercial DCIM or IPAM product. **Alternatives:** [NetBox](https://github.com/netbox-community/netbox), [Nautobot](https://github.com/nautobot/nautobot), [phpIPAM](https://phpipam.net/). See [Alternatives](#alternatives).
+
 Network inventory, cabling, racks, and IP address management.
 
 <!-- markdownlint-disable MD013 -->
@@ -14,10 +16,12 @@ and Mac.
 <details>
 <summary>Status and limitations</summary>
 
-Nettwork is an independent experimental project for network inventory and
-infrastructure documentation. Developed independently alongside my main
-professional work. The source remains a template to review and adapt, rather
-than a ready-to-deploy management product. The browser demo uses sample
+Archived proof of concept. Nettwork shows that network inventory, cabling, racks and
+IP address management for a small organisation can be done with open-source software on
+iPhone, iPad and Mac, instead of buying a commercial DCIM or IPAM product. It is no longer
+maintained and is provided "as is". The source is a template to review and adapt, rather
+than a ready-to-deploy management product. Review and test it before reuse; responsibility
+for adapting it lies with you. The browser demo uses sample
 data; the default native app needs an organization-provided CloudKit
 workspace, configuration and access policies.
 
@@ -190,6 +194,16 @@ local workspace; only the Alpha Local configuration does.
 - [Brand assets](Design/Brand/README.md): icon and color maintenance.
 - [Contributing](CONTRIBUTING.md): reporting problems and preparing changes.
 - [Security](SECURITY.md): sensitive reports and configuration handling.
+
+## Alternatives
+
+Nettwork is archived. These projects are maintained and cover related ground.
+
+| Project | What it is | Type | Link |
+|---|---|---|---|
+| NetBox | IPAM and DCIM source of truth | open source | [GitHub](https://github.com/netbox-community/netbox) |
+| Nautobot | Network source of truth and automation | open source | [GitHub](https://github.com/nautobot/nautobot) |
+| phpIPAM | Web IP address management | open source | [phpipam.net](https://phpipam.net/) |
 
 ## License
 

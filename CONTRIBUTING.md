@@ -1,5 +1,7 @@
 # Contributing to Nettwork
 
+> **This repository is archived.** It no longer accepts issues, pull requests or security reports, and no fixes will be released. You are welcome to fork it; see [ARCHIVE.md](ARCHIVE.md).
+
 <!-- markdownlint-disable MD013 -->
 
 Start with the [README](README.md) to try the demo or build the app. The
