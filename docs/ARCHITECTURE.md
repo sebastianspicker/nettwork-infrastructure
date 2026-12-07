@@ -227,7 +227,9 @@ Where in the code: [AppShell.swift](../NettworkApp/Presentation/Shell/AppShell.s
 [CloudKitRecordTransport.swift](../Packages/NettworkCore/Sources/CloudSync/CloudKitRecordTransport.swift),
 [SwiftDataCloudMirrorStoreApply.swift](../Packages/NettworkCore/Sources/CloudSync/SwiftDataCloudMirrorStoreApply.swift),
 [OutboxRecovery.swift](../Packages/NettworkCore/Sources/CloudSync/OutboxRecovery.swift)
-(`CloudOutboxReplayer`). The same steps in words:
+(`CloudOutboxReplayer`).
+
+The same steps in words:
 
 1. Verify the current account, workspace membership, actor, installation
    session, and local namespace lease.
@@ -370,10 +372,14 @@ staging in fixed-size chunks, then closes the selected source. Its descriptor
 retains metadata and digests behind an opaque payload handle. The preview owns
 that staging until the restore store adopts it. Closing an old preview cannot
 delete adopted staging. Terminal failures clean up; retryable failures retain
-the durable sidecar under the transfer cleanup policy. Restore consumers read
+the durable sidecar under the transfer cleanup policy.
+
+Restore consumers read
 one verified entry at a time and may materialize an individual entry within
 the existing 64 MiB limit. Native upload envelopes retain verified durable-file
-capabilities instead of aggregate inline asset bytes. Preflight verification
+capabilities instead of aggregate inline asset bytes.
+
+Preflight verification
 uses `.verification` beneath the configured archive restore staging root,
 separate from operation directories. The in-memory archive interfaces remain
 available, including legacy activation authorities.
