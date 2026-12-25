@@ -100,7 +100,7 @@ extension ProductionFeatureMutationAuthority {
     }
 
     func digestString(_ value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: Data(value.utf8)).lowercaseHexadecimal
     }
 
     func stableID(domain: String, components: [String]) -> ObjectID {
@@ -109,7 +109,7 @@ extension ProductionFeatureMutationAuthority {
             material.append(0)
             material.append(Data(component.utf8))
         }
-        let hex = SHA256.hash(data: material).map { String(format: "%02x", $0) }.joined()
+        let hex = SHA256.hash(data: material).lowercaseHexadecimal
         guard
             let uuid = UUID(
                 uuidString: "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-"

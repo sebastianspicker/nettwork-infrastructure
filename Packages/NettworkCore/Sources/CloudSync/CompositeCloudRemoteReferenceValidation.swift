@@ -9,7 +9,8 @@ extension CompositeCloudRemoteReferenceValidator {
         let references = try decodedReferences(for: context.records)
         let state = try postBatchState(context.records, references: references, snapshot: snapshot, activeTransferIDs: context.activeTransferIDs)
         try validateReferences(context.records, references: references, state: state)
-        try validateDeletions(state, snapshot: snapshot)
+        try validateLockHolders(context.records, state: state, snapshot: snapshot)
+        try validateDeletions(state, replaced: Set(references.keys), snapshot: snapshot)
         try validateSupplementalRelationships(
             context.records.map(\.envelope), snapshot: snapshot, activeTransferIDs: context.activeTransferIDs, namespace: namespace)
     }
@@ -83,7 +84,14 @@ extension CompositeCloudRemoteReferenceValidator {
                 resourceKeys: [envelope.resourceKey], reason: "candidate reference payload could not be decoded")
         }
         if !envelope.isDeleted, extracted.deletedResourceKeys.isEmpty, snapshot.tombstonedResourceKeys.contains(envelope.resourceKey) {
-            state.invalid.insert(envelope.resourceKey)
+            // A reservation lock is one record per resource and is taken again by the next work order.
+            if envelope.recordType == CloudRecordNaming.reservationLockRecordType,
+                snapshot.recordEnvelopesByResourceKey[envelope.resourceKey]?.recordType == CloudRecordNaming.reservationLockRecordType
+            {
+                state.tombstoned.remove(envelope.resourceKey)
+            } else {
+                state.invalid.insert(envelope.resourceKey)
+            }
         }
         if envelope.isDeleted || !extracted.deletedResourceKeys.isEmpty {
             state.deletionSources.insert(envelope.resourceKey)
@@ -114,15 +122,22 @@ extension CompositeCloudRemoteReferenceValidator {
         if missingHistorical || missingLive { invalid.insert(envelope.resourceKey) }
     }
 
-    private func validateDeletions(_ state: CandidatePostState, snapshot: CloudRemoteMirrorSnapshot) throws {
+    /// A stored record blocks the deletion of what it needs, and an open work
+    /// order and its locks also block the deletion of what they reserve. Audit
+    /// events and finished orders only point back in time, and a record this
+    /// batch replaces was already checked in its new version.
+    private func validateDeletions(_ state: CandidatePostState, replaced: Set<ResourceKey>, snapshot: CloudRemoteMirrorSnapshot) throws {
         guard !state.deleted.isEmpty else { return }
         guard snapshot.hasCompleteReferenceIndex else {
             throw CloudRemoteReferenceValidationError.invalidRecords(
                 resourceKeys: state.deletionSources, reason: "candidate deletion requires a complete persisted reference index")
         }
         let invalid = Set(
-            snapshot.referencesByResourceKey.compactMap { source, references in
-                state.live.contains(source) && !references.isDisjoint(with: state.deleted) ? source : nil
+            try snapshot.referencesByResourceKey.compactMap { source, stored -> ResourceKey? in
+                guard state.live.contains(source), !replaced.contains(source), !stored.isDisjoint(with: state.deleted) else { return nil }
+                guard let envelope = snapshot.recordEnvelopesByResourceKey[source] else { return source }
+                // Only pure history needs nothing live.
+                return try references(for: envelope).requiredLiveReferences.isEmpty ? nil : source
             })
         guard invalid.isEmpty else {
             throw CloudRemoteReferenceValidationError.invalidRecords(resourceKeys: invalid, reason: "candidate state contains missing or deleted references")

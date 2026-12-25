@@ -47,7 +47,7 @@ public enum CloudRecordNaming {
     /// Computes a record identity directly from the stored Cloud scalar. This
     /// lets maintenance validate a member without trusting a local mirror.
     public static func recordName(forResourceKeyDescription description: String, workspaceID: ObjectID) -> String {
-        let digest = SHA256.hash(data: Data(description.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: Data(description.utf8)).lowercaseHexadecimal
         return "nw.\(workspaceID.description).\(digest)"
     }
 
@@ -72,7 +72,7 @@ public enum CloudRecordNaming {
     }
 
     private static func stableID(seed: String) -> ObjectID {
-        let hex = SHA256.hash(data: Data(seed.utf8)).map { String(format: "%02x", $0) }.joined()
+        let hex = SHA256.hash(data: Data(seed.utf8)).lowercaseHexadecimal
         let value =
             "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
         guard let uuid = UUID(uuidString: value) else {

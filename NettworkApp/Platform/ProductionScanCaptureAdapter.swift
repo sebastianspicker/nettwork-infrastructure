@@ -78,7 +78,8 @@ enum PlatformScanCaptureError: LocalizedError {
             private var visionScanner: DataScannerViewController?
         #endif
         private var captureSession: AVCaptureSession?
-        private var previewLayer: AVCaptureVideoPreviewLayer?
+        private var sheet: ScanSheetController?
+        private var endHandler: (@MainActor @Sendable () async -> Void)?
         private let captureQueue = DispatchQueue(label: "com.nettwork.scan.capture")
 
         init(presentationContext: IOSPresentationContext, onValidatedScan: @escaping ScanHandler) {
@@ -152,25 +153,36 @@ enum PlatformScanCaptureError: LocalizedError {
         }
 
         func stop() async {
-            guard isRunning || captureSession != nil else { return }
+            guard isRunning || captureSession != nil || sheet != nil else { return }
             isRunning = false
 
             #if canImport(VisionKit)
                 if #available(iOS 16.0, *), let visionScanner {
                     visionScanner.stopScanning()
-                    if visionScanner.presentingViewController != nil {
-                        await dismiss(visionScanner)
-                    }
                     self.visionScanner = nil
                 }
             #endif
+            await dismissSheet()
 
             if let captureSession {
                 await stop(captureSession)
                 self.captureSession = nil
             }
-            previewLayer?.removeFromSuperlayer()
-            previewLayer = nil
+        }
+
+        func setEndHandler(_ handler: @escaping @MainActor @Sendable () async -> Void) async {
+            endHandler = handler
+        }
+
+        func showStatus(_ message: String) async {
+            sheet?.showStatus(message)
+        }
+
+        private func sheetEnded() {
+            Task {
+                await endHandler?()
+                await stop()
+            }
         }
 
         private func observeApplicationLifecycle() {
@@ -194,12 +206,12 @@ enum PlatformScanCaptureError: LocalizedError {
                     isPinchToZoomEnabled: false
                 )
                 scanner.delegate = self
-                await present(scanner, from: presentation)
+                await presentSheet(containing: scanner, from: presentation)
                 do {
                     try scanner.startScanning()
                     visionScanner = scanner
                 } catch {
-                    await dismiss(scanner)
+                    await dismissSheet()
                     throw error
                 }
             }
@@ -229,11 +241,7 @@ enum PlatformScanCaptureError: LocalizedError {
             output.metadataObjectTypes = [.qr]
             session.commitConfiguration()
 
-            let layer = AVCaptureVideoPreviewLayer(session: session)
-            layer.frame = presentation.view.bounds
-            layer.videoGravity = .resizeAspectFill
-            presentation.view.layer.insertSublayer(layer, at: 0)
-            previewLayer = layer
+            await presentSheet(containing: ScanPreviewController(session: session), from: presentation)
             captureSession = session
             await start(session)
         }
@@ -243,17 +251,22 @@ enum PlatformScanCaptureError: LocalizedError {
             onValidatedScan(objectID)
         }
 
-        private func present(_ scanner: UIViewController, from presentation: UIViewController) async {
+        private func presentSheet(containing content: UIViewController, from presentation: UIViewController) async {
+            let sheet = ScanSheetController(content: content) { [weak self] in self?.sheetEnded() }
+            self.sheet = sheet
             await withCheckedContinuation { continuation in
-                presentation.present(scanner, animated: true) {
+                presentation.present(sheet, animated: true) {
                     continuation.resume()
                 }
             }
         }
 
-        private func dismiss(_ scanner: UIViewController) async {
+        private func dismissSheet() async {
+            guard let sheet else { return }
+            self.sheet = nil
+            guard sheet.presentingViewController != nil else { return }
             await withCheckedContinuation { continuation in
-                scanner.dismiss(animated: true) {
+                sheet.dismiss(animated: true) {
                     continuation.resume()
                 }
             }
@@ -285,6 +298,10 @@ enum PlatformScanCaptureError: LocalizedError {
                 for case let .barcode(barcode) in addedItems {
                     acceptUntrustedPayload(barcode.payloadStringValue)
                 }
+            }
+
+            func dataScanner(_ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+                sheetEnded()
             }
         }
     #endif

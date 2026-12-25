@@ -73,14 +73,14 @@ struct LabelSheetScreen: View {
             Stepper(
                 "Width: \(model.configuration.labelWidthMillimeters, format: .number.precision(.fractionLength(1))) mm",
                 value: $model.configuration.labelWidthMillimeters,
-                in: 20...100,
+                in: 26.5...100,
                 step: 0.5
             )
             .accessibilityIdentifier("labels.width")
             Stepper(
                 "Height: \(model.configuration.labelHeightMillimeters, format: .number.precision(.fractionLength(1))) mm",
                 value: $model.configuration.labelHeightMillimeters,
-                in: 15...100,
+                in: 17...100,
                 step: 0.5
             )
             .accessibilityIdentifier("labels.height")
@@ -99,10 +99,19 @@ struct LabelSheetScreen: View {
                 Button("Clear selection", action: model.clearSelection)
                     .accessibilityIdentifier("labels.clear-selection")
             }
-            Text("\(model.selectedLabels.count) of \(model.labels.count) labels selected")
+            Text("\(model.selectedLabels.count) labels selected")
                 .accessibilityIdentifier("labels.selection-count")
                 .foregroundStyle(.secondary)
-                .accessibilityValue("\(model.selectedLabels.count) selected out of \(model.labels.count)")
+            TextField("Search by asset code", text: $model.searchText)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("labels.search")
+                .onChange(of: model.searchText) { Task { await model.search() } }
+            if model.hasMoreMatches {
+                Text("More objects match. Narrow the search.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("labels.more-matches")
+            }
         }
     }
 
@@ -112,7 +121,7 @@ struct LabelSheetScreen: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if model.labels.isEmpty {
-                Text("Load a scoped label source to preview available labels.")
+                Text(model.searchText.isEmpty ? "Load objects to see their labels here." : "No objects match your search.")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(model.labels) { label in

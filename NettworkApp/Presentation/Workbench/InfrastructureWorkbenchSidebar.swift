@@ -77,8 +77,8 @@ struct InfrastructureWorkbenchSidebar: View {
                     Text(inventory.results.count.formatted()).monospacedDigit()
                 }
             } footer: {
-                if inventory.results.count == min(max(inventory.query.maximumResults, 1), 50) {
-                    Text("Refine your search to find more specific results.")
+                if inventory.hasReachedResultLimit {
+                    NettworkFooter("Refine your search to find more specific results.")
                 }
             }
         }
@@ -185,7 +185,7 @@ private struct WorkbenchInventoryRow: View {
         if let status = WorkbenchObjectStatus(result: result) {
             return status.title
         }
-        return isFavorite ? "Favorite" : "Available"
+        return isFavorite ? "Favorite" : ""
     }
 }
 

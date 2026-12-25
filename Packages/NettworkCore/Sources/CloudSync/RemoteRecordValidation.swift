@@ -2,6 +2,10 @@ import Foundation
 import NetworkModel
 import WorkspaceChangeControl
 
+#if canImport(CloudKit)
+    @preconcurrency import CloudKit
+#endif
+
 public enum RemoteRecordValidationError: Error, Hashable, Sendable {
     case unknownRecordType(String)
     case unsupportedSchema(recordType: String, version: Int)
@@ -191,7 +195,17 @@ public enum CloudFailureClassifier {
         if let unavailable = error as? CloudVerificationUnavailableError {
             return SyncFailure(category: unavailable.failureCategory, message: unavailable.localizedDescription, retryAfter: unavailable.retryAfter)
         }
-        return SyncFailure(category: category(for: error), message: String(describing: error))
+        #if canImport(CloudKit)
+            if error is CKError {
+                return CloudKitRecordTransport.failure(for: CloudKitRecordTransport.primaryError(error), resourceKeys: [])
+            }
+        #endif
+        return SyncFailure(category: category(for: error), message: message(for: error))
+    }
+
+    /// Text for people. The raw error can name thousands of keys and stays in the quarantine evidence.
+    static func message(for error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "Synchronization stopped because of an unexpected problem. Sync again."
     }
 
     private static func category(for error: Error) -> SyncFailureCategory {

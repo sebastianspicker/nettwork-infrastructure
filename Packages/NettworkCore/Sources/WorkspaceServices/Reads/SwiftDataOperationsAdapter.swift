@@ -85,9 +85,14 @@ public final class SwiftDataOperationsAdapter: OperationsFeatureService, Operati
         workOrderID: ObjectID, evidence: [EvidenceHash],
         authorization: OperationsAuthorization
     ) async throws {
+        // Reserving and starting changed the workspace, and completion checks its latest state. Fetch that first;
+        // if the fetch fails, completion reports the reason itself.
+        _ = await synchronizer.synchronizeForeground(in: account.namespace)
         try await mutations.complete(
             workOrderID: workOrderID, evidence: evidence,
             authorization: authorization, in: account.namespace)
+        // The order is complete either way; this only brings its result to every screen at once.
+        _ = await synchronizer.synchronizeForeground(in: account.namespace)
     }
     public func requestCancellation(
         workOrderID: ObjectID, reason: String, physicalStatus: CancellationPhysicalStatus,
@@ -122,16 +127,24 @@ public final class SwiftDataOperationsAdapter: OperationsFeatureService, Operati
         try await mutations.stagedDrafts(in: account.namespace)
     }
 
+    public func discardStagedDraft(id: ObjectID) async throws {
+        try await mutations.discardStagedDraft(id: id, in: account.namespace)
+    }
+
     public func reopenWorkOrder(id: ObjectID, authorization: OperationsAuthorization) async throws -> ReopenedWorkOrder {
         try await mutations.reopenWorkOrder(id: id, authorization: authorization, in: account.namespace)
     }
 
-    public func auditEvents(matching query: String) async throws -> [AuditEventPresentation] {
+    public func auditEvents(matching query: String) async throws -> AuditSearchResult {
+        let limit = 200
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).localizedLowercase
-        return try await reader.newestAudits(in: account.namespace)
-            .filter { event in needle.isEmpty || Self.auditSummary(event).localizedLowercase.contains(needle) }
-            .prefix(200)
-            .map { AuditEventPresentation(event: $0, summary: Self.auditSummary($0)) }
+        // One more than shown, to tell whether anything was left out.
+        let matches = try await reader.newestAudits(in: account.namespace)
+            .lazy.filter { event in needle.isEmpty || Self.auditSummary(event).localizedLowercase.contains(needle) }
+            .prefix(limit + 1)
+        return AuditSearchResult(
+            events: matches.prefix(limit).map { AuditEventPresentation(event: $0, summary: Self.auditSummary($0)) },
+            isTruncated: matches.count > limit)
     }
 
     public func reports() async throws -> [OperationsReport] {
@@ -233,7 +246,7 @@ public final class SwiftDataOperationsAdapter: OperationsFeatureService, Operati
     public func syncHealth() async throws -> SyncHealthPresentation {
         let externalSignals = await telemetryExternalSignalProvider.currentSignals()
         let status = try await persistence.status(in: account.namespace)
-        let quarantineCount = try await persistence.quarantineCount(in: account.namespace)
+        let quarantineCount = try await persistence.openQuarantineCount(in: account.namespace)
         let conflictCount = try await persistence.unresolvedConflictCount(in: account.namespace)
         let sync = try await persistence.syncState(in: account.namespace)
         let mirror = CloudMirrorStatus(
@@ -259,18 +272,17 @@ public final class SwiftDataOperationsAdapter: OperationsFeatureService, Operati
     }
 
     private static func externalQuotaDescription(_ quota: PrivacySafeSyncTelemetryExternalQuota) -> String {
-        switch quota {
-        case .unavailable:
-            return "External quota is unavailable."
-        case let .reported(usedBytes, limitBytes):
-            return "External quota reports \(usedBytes) of \(limitBytes) bytes used."
-        }
+        guard let (used, limit) = quota.reportedBytes, limit > 0 else { return "Storage use is not reported." }
+        let share = Int((Double(used) / Double(limit) * 100).rounded(.down))
+        let sizes = "\(used.formatted(.byteCount(style: .memory))) of \(limit.formatted(.byteCount(style: .memory)))"
+        guard share >= 75 else { return "Storage: \(sizes) used." }
+        return "Storage is \(share)% full (\(sizes)). Export an archive now: changes can no longer be saved once it is full."
     }
 
     private static func externalBackupDescription(_ backupAge: PrivacySafeSyncTelemetryExternalBackupAge) -> String {
         switch backupAge {
         case .unavailable:
-            return "Backup age is unavailable; the local mirror is not a backup authority."
+            return "The age of the last backup is not known. The data on this device is not a backup."
         case let .reported(ageSeconds):
             return "The organization backup authority reports an age of \(ageSeconds) seconds."
         }
@@ -282,9 +294,10 @@ public final class SwiftDataOperationsAdapter: OperationsFeatureService, Operati
             .prefix(200)
             .map { item in
                 ReconciliationComparison(
-                    id: item.id, title: "\(item.reason.rawValue) · \(item.operationID.description)",
-                    reason: item.reason.rawValue, baseSummary: Self.snapshotSummary(item.base), intendedSummary: Self.snapshotSummary(item.intended),
-                    currentSummary: Self.snapshotSummary(item.current), isSecurityEvent: item.isSecurityEvent)
+                    id: item.id, title: ReconciliationDescription.title(item.reason),
+                    reason: "Found \(item.detectedAt.formatted())", baseSummary: ReconciliationDescription.summary(item.base),
+                    intendedSummary: ReconciliationDescription.summary(item.intended),
+                    currentSummary: ReconciliationDescription.summary(item.current), isSecurityEvent: item.isSecurityEvent)
             }
     }
 
@@ -312,8 +325,5 @@ public final class SwiftDataOperationsAdapter: OperationsFeatureService, Operati
     }
     private static func auditSummary(_ event: AuditEvent) -> String {
         "\(event.result.rawValue) · \(event.actorID) · \(event.ticket ?? event.workOrderID?.description ?? event.operationID.description)"
-    }
-    private static func snapshotSummary(_ values: [ResourceKey: ReconciliationSnapshot]) -> String {
-        values.isEmpty ? "None" : "\(values.count) record snapshot(s)"
     }
 }

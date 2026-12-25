@@ -7,7 +7,8 @@ public protocol LocalWorkspaceRecordStoreFileWriting: Sendable {
     func writeAtomically(_ data: Data, to url: URL) throws
 }
 
-/// Writes to a temporary file in the destination directory, then atomically replaces the destination.
+/// Writes to a temporary file in the destination directory, flushes it to the disk, then atomically replaces the
+/// destination. Without the flush, a power loss after the rename could leave the new name on incomplete data.
 public struct AtomicLocalFileWriter: LocalWorkspaceRecordStoreFileWriting {
     public init() {}
 
@@ -15,12 +16,25 @@ public struct AtomicLocalFileWriter: LocalWorkspaceRecordStoreFileWriting {
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         do {
             try data.write(to: temporary)
-            guard rename(temporary.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try Self.flush(temporary, flags: O_RDWR)
+            guard rename(temporary.path, url.path) == 0 else { throw Self.lastError }
+            // The new file is in place by now, so a failure here must not be reported as a failed write.
+            try? Self.flush(url.deletingLastPathComponent(), flags: O_RDONLY)
         } catch {
             // Best-effort removal of this call's own temporary file; the write error below is what matters.
             try? FileManager.default.removeItem(at: temporary)
             throw error
         }
+    }
+
+    private static var lastError: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+    /// `F_FULLFSYNC` also empties the drive's own cache. File systems without it get a plain `fsync`.
+    private static func flush(_ url: URL, flags: Int32) throws {
+        let descriptor = open(url.path, flags)
+        guard descriptor >= 0 else { throw lastError }
+        defer { close(descriptor) }
+        guard fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 else { throw lastError }
     }
 }
 

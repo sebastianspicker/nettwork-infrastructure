@@ -85,12 +85,11 @@ struct TemplateCustomFieldSchemaEditor: View {
         .navigationTitle("Custom field")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    save()
-                    dismiss()
-                }
+                Button("Save") { dismiss() }
             }
         }
+        // Leaving by Back keeps the edits too.
+        .onDisappear(perform: save)
         .onChange(of: kind) { _, _ in usesDefault = false }
     }
 
@@ -115,7 +114,7 @@ struct TemplateCustomFieldSchemaEditor: View {
             case .text, .choice: defaultValue = .text(textDefault)
             case .number: defaultValue = .number(numberDefault)
             case .flag: defaultValue = .flag(flagDefault)
-            case .date: defaultValue = .date(dateDefault)
+            case .date: defaultValue = .storedDate(dateDefault)
             }
             schema = CustomFieldSchema(
                 key: key,
@@ -193,12 +192,10 @@ struct TemplateCustomFieldValueEditor: View {
         .navigationTitle(schema.displayName)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    save()
-                    dismiss()
-                }
+                Button("Save") { dismiss() }
             }
         }
+        .onDisappear(perform: save)
     }
 
     @ViewBuilder
@@ -223,7 +220,7 @@ struct TemplateCustomFieldValueEditor: View {
         case .text, .choice: value = .text(textValue)
         case .number: value = .number(numberValue)
         case .flag: value = .flag(flagValue)
-        case .date: value = .date(dateValue)
+        case .date: value = .storedDate(dateValue)
         }
         values.append(CustomFieldValue(key: schema.key, value: value))
     }

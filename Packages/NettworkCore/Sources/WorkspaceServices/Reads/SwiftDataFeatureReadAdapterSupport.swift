@@ -41,7 +41,7 @@ extension SwiftDataFeatureReadAdapter {
         if state == .planned { warnings.append("Planned topology work is present for this port.") }
         if state == .occupied { warnings.append("Port is occupied by an installed cable.") }
         if port.availability == .unavailable { warnings.append("Port is marked unavailable.") }
-        if hasConflict { warnings.append("The local mirror reports unresolved reconciliation conflict(s).") }
+        if hasConflict { warnings.append("This port has a conflict. Resolve it in Reconciliation.") }
         return warnings
     }
 
@@ -52,34 +52,25 @@ extension SwiftDataFeatureReadAdapter {
         ].contains(status)
     }
     static func segmentLabel(_ segment: RichTraceSegment) -> String {
-        let asset = segment.cable?.assetCode.value ?? segment.segment.id.description
-        return "\(segment.segment.kind.rawValue) · \(asset)"
+        segment.cable?.assetCode.value ?? (segment.segment.kind == .cable ? "Unknown cable" : "Internal connection")
     }
-    static func traceSegmentSnapshot(_ segment: RichTraceSegment, topology: PhysicalTopology) -> TraceSegmentSnapshot {
+    static func traceSegmentSnapshot(_ segment: RichTraceSegment, topology: PhysicalTopology, isPlanned: Bool) -> TraceSegmentSnapshot {
         let kind: FeatureContracts.TraceSegmentKind = segment.segment.kind == .cable ? .cable : .internalLink
         let detail: String?
         let request: TopologyWorkOrderRequest?
         if segment.segment.kind == .cable,
             let cable = topology.cables.first(where: { $0.id == segment.segment.id })
         {
-            let length = cable.lengthMeters.map { " · \($0) m" } ?? ""
-            let color = cable.color.map { " · \($0)" } ?? ""
-            let connector = "\(cable.connectorA.rawValue) to \(cable.connectorB.rawValue)\(color)\(length)"
-            detail = [
-                cable.kind.rawValue,
-                cable.medium.rawValue,
-                connector,
-                cable.status.rawValue,
-            ].joined(separator: " · ")
+            detail = cableDescription(cable)
             request = TopologyWorkOrderRequest(
                 title: "Disconnect \(cable.assetCode.value)",
                 ticket: "",
-                notes: "Staged from a verified local trace segment.",
+                notes: "Planned from a trace.",
                 action: .disconnect(DisconnectTopologyCommand(cableID: cable.id)),
                 resourceKeys: [.object(cable.id), .object(cable.endpointA), .object(cable.endpointB)]
             )
         } else {
-            detail = segment.segment.kind == .internalLink ? "Internal passive mapping" : nil
+            detail = nil
             request = nil
         }
         return TraceSegmentSnapshot(
@@ -87,8 +78,24 @@ extension SwiftDataFeatureReadAdapter {
             kind: kind,
             label: segmentLabel(segment),
             detail: detail,
-            workOrderRequest: request
+            workOrderRequest: request,
+            isPlanned: isPlanned
         )
+    }
+
+    /// For example "Patch cord, copper, RJ45 to RJ45, blue, 2 m". The status is named only when it is unusual.
+    private static func cableDescription(_ cable: Cable) -> String {
+        let kind =
+            switch cable.kind {
+            case .fixed: "Fixed cable"
+            case .patchCord: "Patch cord"
+            case .fiberLink: "Fiber link"
+            }
+        let parts: [String?] = [
+            kind, cable.medium.rawValue, "\(cable.connectorA.rawValue.uppercased()) to \(cable.connectorB.rawValue.uppercased())", cable.color,
+            cable.lengthMeters.map { "\($0.formatted()) m" }, cable.status == .installed ? nil : cable.status.rawValue,
+        ]
+        return parts.compactMap { $0 }.joined(separator: ", ")
     }
 
     static func templateSummary(_ template: DeviceType) -> String {
@@ -105,7 +112,7 @@ extension SwiftDataFeatureReadAdapter {
     static func stableObjectID(_ string: String) -> ObjectID {
         // This is only a display identity for a deterministic IP record name;
         // it never crosses the mutation boundary as an authoritative object ID.
-        let hex = SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+        let hex = SHA256.hash(data: Data(string.utf8)).lowercaseHexadecimal
         let uuidString =
             "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-" + "\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
         guard let uuid = UUID(uuidString: uuidString) else {

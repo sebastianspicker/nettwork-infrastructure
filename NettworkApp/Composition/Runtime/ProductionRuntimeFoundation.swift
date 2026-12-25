@@ -18,6 +18,18 @@ struct ProductionRuntimeFoundation {
     let invalidateWorkspace: () async -> Void
 }
 
+/// Launch activates the workspace twice, for assembly and again for bootstrap. Work that reads the
+/// whole mirror runs once per session lease; a new lease generation runs it again.
+actor ProductionOncePerLease {
+    private var completedGeneration: UInt64?
+
+    func run(generation: UInt64, _ work: @Sendable () async throws -> Void) async throws {
+        guard completedGeneration != generation else { return }
+        try await work()
+        completedGeneration = generation
+    }
+}
+
 extension ProductionRuntimeAssembly {
     static func makeRuntimeFoundation(_ input: OrganizationInput) async throws -> ProductionRuntimeFoundation {
         let operationBoundary = try ProductionOperationBoundary(
@@ -91,13 +103,16 @@ extension ProductionRuntimeAssembly {
         _ input: OrganizationInput, telemetry: ProductionOSLogSyncTelemetry, lifecycle: CloudSessionLifecycle,
         authorizer: ProductionSessionAuthorizer, identityIndex: SwiftDataCloudRecordNameIdentityIndex
     ) -> () async throws -> Void {
-        {
+        let reconciliation = ProductionOncePerLease()
+        return {
             emitAccountLifecycle(.started, input: input, telemetry: telemetry)
             do {
                 _ = try await lifecycle.activate(input.cloudWorkspace.account)
                 let trusted = try await authorizer.verifiedSession(namespace: input.cloudWorkspace.account.namespace)
                 guard trusted.account == input.cloudWorkspace.account else { throw ProductionRuntimeAssemblyError.verifiedAccountMismatch }
-                try await identityIndex.reconcileFromMirroredRecords()
+                try await reconciliation.run(generation: await lifecycle.activeGeneration()) {
+                    try await identityIndex.reconcileFromMirroredRecords()
+                }
                 emitAccountLifecycle(.succeeded, input: input, telemetry: telemetry)
             } catch {
                 await lifecycle.invalidateCurrentSession()

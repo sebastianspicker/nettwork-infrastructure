@@ -88,6 +88,12 @@ extension SwiftDataProductionMutationPlanner {
         guard let current = impact.currentPort else {
             throw ProductionMutationPlannerError.missingTopologyObject(.object(impact.templatePortID))
         }
+        if impact.action != .remove, !impact.requiresCableReview {
+            guard impact.connectedCableIDs.isEmpty, let desired = impact.desiredPort, TemplateMigration.keepsCables(from: current, to: desired) else {
+                throw ProductionMutationPlannerError.missingTopologyObject(.object(current.id))
+            }
+            return try reconfigurePort(impact, current: current, deviceID: deviceID, snapshot: &snapshot, changes: &changes)
+        }
         let connected = snapshot.topology.cables.filter {
             $0.endpointA == current.id || $0.endpointB == current.id
         }.sorted { $0.id < $1.id }

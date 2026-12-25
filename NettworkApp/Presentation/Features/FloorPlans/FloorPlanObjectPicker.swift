@@ -43,15 +43,18 @@ struct FloorPlanObjectPicker: View {
                             }
                             .accessibilityLabel("\(result.kind.title), \(result.title), \(result.subtitle)")
                         }
+                        if model.results.count == 50 { Text("Only the first 50 are shown. Narrow the search.") }
                     }
                 }
             }
             .navigationTitle("Choose infrastructure")
             .searchable(text: $model.query.text, prompt: "Name, host, IP, MAC, rack, or port")
-            .onSubmit(of: .search) { Task { await model.search() } }
-            .task {
-                await model.loadSiteOptions()
-                await model.search()
+            .task { await model.loadSiteOptions() }
+            .task(id: model.query.text) {
+                do {
+                    try await Task.sleep(for: .milliseconds(250))
+                    await model.search()
+                } catch {}
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

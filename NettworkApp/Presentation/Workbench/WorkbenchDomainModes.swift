@@ -44,7 +44,7 @@ private struct WorkbenchScopeHeader: View {
         Group {
             if let details, isScoped {
                 HStack(spacing: NettworkSpacing.standard) {
-                    Label("Scoped to \(details.result.title)", systemImage: details.result.kind.symbolName)
+                    Label("Showing \(details.result.title)", systemImage: details.result.kind.symbolName)
                         .font(.subheadline.weight(.semibold))
                     Text(details.result.subtitle)
                         .font(.footnote)
@@ -56,14 +56,13 @@ private struct WorkbenchScopeHeader: View {
                 .accessibilityElement(children: .combine)
             } else if let details {
                 NettworkNotice(
-                    "Showing all \(context.lowercased()) records",
-                    message:
-                        "\(details.result.title) remains selected in the inspector, but its current records do not expose a reliable direct \(context.lowercased()) mapping."
+                    "Showing everything",
+                    message: "\(details.result.title) has no \(context.lowercased()) view of its own."
                 )
             } else {
                 NettworkNotice(
-                    "Choose an object for \(context.lowercased()) context",
-                    message: "The workspace remains available, but it is not scoped to an inventory object."
+                    "Showing everything",
+                    message: "Choose an object in the sidebar to see only what belongs to it."
                 )
             }
         }

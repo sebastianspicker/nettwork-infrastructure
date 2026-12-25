@@ -55,6 +55,16 @@ final class OperationsFeatureViewModel {
     var validatedDraft: WorkOrderDraft?
     var validationGeneration: UInt64 = 0
     var lifecycleOperation: UUID?
+    /// A picked file or photo is still being loaded for the open draft.
+    var isLoadingPickedEvidence = false
+    /// Called after a completed order changed the documented workspace.
+    @ObservationIgnored var onWorkspaceChanged: (@MainActor () -> Void)?
+    /// Unsaved title, ticket and notes of staged drafts; kept in memory only.
+    var draftEdits: [ObjectID: DraftEdit] = [:]
+    /// Deleted drafts, so that a list read before the deletion cannot bring one back.
+    var discardedDraftIDs: Set<ObjectID> = []
+    /// The reopened order already lists evidence that this session never saw bound.
+    var hasReopenedEvidence = false
 
     init(
         draft: WorkOrderDraft = .init(),
@@ -72,6 +82,8 @@ final class OperationsFeatureViewModel {
     }
     var canReserve: Bool {
         lifecycleOperation == nil && validation.isValid && validation.exactIntentDigest != nil && validatedDraft == draft && hasFreshSync
+            // Only an unconfirmed reservation is resumed by reserving again.
+            && (reservation.map { $0.confirmation == .pending } ?? true)
     }
     var canEditDraft: Bool {
         guard reservation == nil, lifecycleOperation == nil else { return false }
@@ -81,10 +93,14 @@ final class OperationsFeatureViewModel {
         }
     }
     var canRequestApproval: Bool { lifecycleOperation == nil && phase == .reserved && reservation?.isConfirmedAndFresh == true }
-    var canExecute: Bool { lifecycleOperation == nil && phase == .approved && reservation?.isConfirmedAndFresh == true }
+    /// Evidence can only be attached while the reservation is current, so work must not start without it.
+    var canExecute: Bool {
+        lifecycleOperation == nil && phase == .approved && reservation?.isConfirmedAndFresh == true && !hasUnboundPreparedEvidence
+    }
     var hasUnboundPreparedEvidence: Bool { evidenceItems.contains(where: \.isPreparedButUnbound) }
     var canComplete: Bool {
-        lifecycleOperation == nil && phase == .executing && reservation?.isConfirmedAndFresh == true && !hasUnboundPreparedEvidence
+        // Work that started in time may take longer than the reservation window; its locks stay in place.
+        lifecycleOperation == nil && phase == .executing && reservation != nil && !hasUnboundPreparedEvidence
     }
     var canRequestCancellation: Bool {
         guard lifecycleOperation == nil else { return false }
@@ -103,7 +119,7 @@ final class OperationsFeatureViewModel {
     /// reservation and bound evidence must not keep the next staged draft out.
     var isWorkOrderFinished: Bool { phase == .completed }
     var canSelectStagedDraft: Bool {
-        lifecycleOperation == nil && (isWorkOrderFinished || (reservation == nil && evidenceItems.isEmpty))
+        lifecycleOperation == nil && (isWorkOrderFinished || (reservation == nil && evidenceItems.allSatisfy { $0.prepared == nil }))
     }
     /// Reopening replaces the open work order with authoritative state, so
     /// only evidence that is prepared but not yet bound would be lost.

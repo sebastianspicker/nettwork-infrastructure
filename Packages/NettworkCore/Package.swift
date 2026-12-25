@@ -1,4 +1,5 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
 
 let package = Package(
@@ -34,3 +35,15 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+// Tests are kept outside the public repository, so a target is declared only when its directory is present.
+let coreModules: [Target.Dependency] = [
+    "NetworkModel", "WorkspaceChangeControl", "Persistence", "CloudSync", "ContentSafety", "ImportExport", "FeatureContracts",
+    "WorkspaceServices",
+]
+package.targets += [
+    "NetworkModelTests", "WorkspaceChangeControlTests", "PersistenceTests", "CloudSyncTests", "ContentSafetyTests", "ImportExportTests",
+    "FeatureContractsTests", "WorkspaceServicesTests",
+]
+.filter { FileManager.default.fileExists(atPath: "\(Context.packageDirectory)/Tests/\($0)") }
+.map { .testTarget(name: $0, dependencies: coreModules) }

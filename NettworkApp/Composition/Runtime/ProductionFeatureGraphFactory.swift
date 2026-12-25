@@ -74,13 +74,26 @@ extension ProductionFeatureGraphFactory {
             drafts: services.drafts)
         let floorPlans = FloorPlanViewModel(
             floorID: input.floorID, anchors: input.floorPlanAnchors, labels: input.floorPlanLabels,
-            service: input.floorPlanService, onStagedWorkOrder: { id in await services.workOrders.registerStagedDraft(id: id) })
+            service: input.floorPlanService,
+            resolveLabels: { ids in
+                let results = (try? await services.reads.results(for: ids, in: input.account.namespace)) ?? []
+                return Dictionary(results.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            },
+            onStagedWorkOrder: { id in await services.workOrders.registerStagedDraft(id: id) })
         let ipam = IPAMWorkspaceModel(account: input.account, browser: services.reads, drafts: services.drafts)
-        let templates = TemplateCatalogModel(account: input.account, policy: input.templatePolicy, query: services.reads, requests: services.drafts)
+        let namespace = input.account.namespace
+        let templates = TemplateCatalogModel(
+            account: input.account, policy: input.templatePolicy, query: services.reads, requests: services.drafts,
+            deviceNames: { [reads = services.reads] ids in
+                let results = (try? await reads.results(for: ids, in: namespace)) ?? []
+                return Dictionary(results.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            })
         let operations = OperationsReadViewModel(service: services.operations)
-        let administration = WorkspaceAdministrationViewModel(service: input.administration)
+        // The local runtime has no share service and no corrective resolver.
+        let isLocal = input.account.namespace.containerIdentifier.hasPrefix(ProductionRuntimeAssembly.localContainerPrefix)
+        let administration = WorkspaceAdministrationViewModel(service: input.administration, offersSharing: !isLocal)
         let reconciliation = ReconciliationViewModel(
-            service: services.operations,
+            service: services.operations, offersCorrectiveWorkOrders: !isLocal,
             onStagedWorkOrder: { id in await services.workOrders.registerStagedDraft(id: id) })
         let transfer = TransferFeatureViewModel(service: input.transferService, csvExporter: services.reads)
         let labels = LabelSheetModel(

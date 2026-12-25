@@ -13,6 +13,7 @@ module SwiftQuality
       @index = 0
       @block_comment_depth = 0
       @string = nil
+      @interpolations = []
     end
 
     def lex
@@ -31,8 +32,26 @@ module SwiftQuality
       start = string_start
       return start_string(start) if start
 
-      append(@source[@index])
+      character = @source[@index]
+      append(character)
       @index += 1
+      track_interpolation(character) if @interpolations.any?
+    end
+
+    # Interpolated code can hold strings of its own, so it is read as code until its closing parenthesis.
+    def track_interpolation(character)
+      current = @interpolations.last
+      current[:depth] += 1 if character == "("
+      current[:depth] -= 1 if character == ")"
+      @string = @interpolations.pop[:string] if current[:depth].zero?
+    end
+
+    def start_interpolation(opening)
+      @structural << (" " * opening.length)
+      @clone_text << opening
+      @index += opening.length
+      @interpolations << { string: @string, depth: 1 }
+      @string = nil
     end
 
     def consume_comment
@@ -48,6 +67,9 @@ module SwiftQuality
     def consume_string
       closing = @string[:quote] + ("#" * @string[:hashes])
       return close_string(closing) if @source[@index, closing.length] == closing
+
+      opening = "\\" + ("#" * @string[:hashes]) + "("
+      return start_interpolation(opening) if @source[@index, opening.length] == opening
 
       character = @source[@index]
       @structural << (character == "\n" ? "\n" : " ")
@@ -100,7 +122,7 @@ module SwiftQuality
     end
 
     def append(character)
-      @structural << character
+      @structural << (@interpolations.empty? || character == "\n" ? character : " ")
       @clone_text << character
     end
 

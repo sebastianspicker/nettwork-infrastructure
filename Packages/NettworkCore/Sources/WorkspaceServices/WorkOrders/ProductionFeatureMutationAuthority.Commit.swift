@@ -27,6 +27,14 @@ extension ProductionFeatureMutationAuthority {
         try await sessionAuthorizer.authorizeMutation(namespace: namespace, presentation: presentation)
     }
 
+    /// The role can change after reservation, so every step that carries an administrator's change forward checks it again.
+    /// Cancellation does not: its locks must stay releasable.
+    func requireRole(for workOrder: WorkOrder, _ trusted: TrustedProductionSession) throws {
+        guard trusted.actor.role == .administrator || !workOrder.plannedOperations.contains(where: \.requiresAdministrator) else {
+            throw OfficialClientPolicyError.technicianCannotAdminister
+        }
+    }
+
     func validateCancellationReleaseAuthorization(
         _ releaseAuthorization: CancellationReleaseAuthorization, workOrder: WorkOrder, namespace: PersistenceNamespace, trusted: TrustedProductionSession
     ) throws {

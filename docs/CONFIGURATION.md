@@ -30,6 +30,11 @@ the App Sandbox with the outgoing network-client, user-selected file
 read/write and printing entitlements. The iOS Info.plist
 declares camera use for scanning asset labels and the `nettwork` URL scheme.
 
+The `Release Alpha Local` configuration signs with
+`Config/Nettwork-iOS-Alpha.entitlements` and
+`Config/Nettwork-macOS-Alpha.entitlements` instead. They claim no iCloud, push or
+network-client rights; `make check-config` fails if one of those keys appears.
+
 Keep local overrides and credentials outside version control. The repository
 ignores `*.local.xcconfig`, `Config/Local.xcconfig`, environment files, signing
 keys, certificates, and provisioning profiles. There is no checked-in include
@@ -54,9 +59,13 @@ expecting a standalone binary package to configure Nettwork. The policy values
 and service protocols that the input carries come from the `WorkspaceServices`
 package product, so provider source imports it.
 
-An absent provider is a supported unconfigured state. A blank/malformed value,
-unresolvable class, invalid organization input, or startup failure produces a
-visible failure and no production feature graph.
+An absent or blank provider value is a supported unconfigured state. A
+non-string value, unresolvable class, invalid organization input, or startup
+failure produces a visible failure and no production feature graph.
+
+The app target does not receive CloudKit share invitations yet. An integrator
+must set `CKSharingSupported` in the Info.plist and add a scene delegate that
+forwards the accepted share metadata.
 
 ## Alpha Local runtime
 

@@ -66,20 +66,6 @@ public struct LocalMirrorBatch: Sendable {
     }
 }
 
-public struct MirrorRebuildResult: Sendable, Hashable {
-    public let deletedMirrorCount: Int
-    public let preservedOperationIDs: [ObjectID]
-    public let preservedReceiptCount: Int
-    public let preservedConflictCount: Int
-
-    public init(deletedMirrorCount: Int, preservedOperationIDs: [ObjectID], preservedReceiptCount: Int, preservedConflictCount: Int) {
-        self.deletedMirrorCount = deletedMirrorCount
-        self.preservedOperationIDs = preservedOperationIDs
-        self.preservedReceiptCount = preservedReceiptCount
-        self.preservedConflictCount = preservedConflictCount
-    }
-}
-
 public extension OutboxStatus {
     /// The caller supplies one namespace only. Every lifecycle state is
     /// represented, including zero counts, so callers never infer a state from

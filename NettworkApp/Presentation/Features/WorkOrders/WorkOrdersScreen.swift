@@ -46,33 +46,12 @@ struct WorkOrdersScreen: View {
     }
 
     var body: some View {
-        @Bindable var model = model
         Form {
-            Section {
-                NettworkPageHeader(
-                    "Work Orders",
-                    subtitle: "Build a reviewed change, reserve its resources, then complete it with bound evidence.",
-                    systemImage: "checklist"
-                )
-            }
-            WorkOrderExistingSection(model: model, authorization: authorization)
-            WorkOrderDraftSelectionSection(model: model)
-            WorkOrderDraftFieldsSection(model: model)
-            WorkOrderEvidenceSection(
-                model: model, prepareEvidence: prepareEvidence,
-                evidenceAuthorization: evidenceAuthorization, pendingDiscard: $pendingEvidenceDiscard
-            )
-            WorkOrderValidationSection(model: model, authorization: authorization, evidenceAuthorization: evidenceAuthorization)
-            WorkOrderExecutionSection(model: model, authorization: authorization)
-            WorkOrderSafetySection(
-                model: model, authorization: authorization,
-                showCancellation: $showCancellation,
-                showCancellationResolution: $showCancellationResolution
-            )
+            sections
         }
         .navigationTitle("Work Orders")
         .modifier(WorkOrderEvidencePicker(isChoosing: $isChoosingEvidence, onFile: selectEvidenceFile, onPhoto: selectEvidencePhoto))
-        .overlay(alignment: .bottom) { phaseOverlay }
+        .safeAreaInset(edge: .bottom) { reservationAwarePhaseOverlay }
         .sheet(isPresented: $showCancellation) { cancellationSheet }
         .sheet(isPresented: $showCancellationResolution) { cancellationResolutionSheet }
         .alert("Work order action unavailable", isPresented: Binding(get: { model.lastError != nil }, set: { if !$0 { model.dismissError() } })) {
@@ -81,12 +60,12 @@ struct WorkOrdersScreen: View {
             Text(model.lastError ?? "")
         }
         .confirmationDialog(
-            "Discard staged evidence?",
+            "Discard evidence?",
             isPresented: pendingEvidenceDiscardDialog,
             titleVisibility: .visible,
             presenting: pendingEvidenceDiscard
         ) { item in
-            Button("Discard staged evidence", role: .destructive) {
+            Button("Discard evidence", role: .destructive) {
                 discardPreparedEvidence(item)
             }
             .accessibilityIdentifier("work-order.cleanup-evidence.confirm")
@@ -101,9 +80,38 @@ struct WorkOrdersScreen: View {
         .onChange(of: model.lastError) { _, error in
             if let error { statusAnnouncer.announce(error) }
         }
+        .onChange(of: model.draft.id) { _, _ in
+            cancellationReason = ""
+            cancellationResolutionReason = ""
+            physicalAttestation = ""
+        }
         .onChange(of: model.phase) { _, phase in
             statusAnnouncer.announce(workOrderPhaseStatus(phase))
         }
+    }
+
+    @ViewBuilder private var sections: some View {
+        Section {
+            NettworkPageHeader(
+                "Work Orders",
+                subtitle: "Build a reviewed change, reserve its resources, then complete it with bound evidence.",
+                systemImage: "checklist"
+            )
+        }
+        WorkOrderExistingSection(model: model, authorization: authorization)
+        WorkOrderDraftSelectionSection(model: model)
+        WorkOrderDraftFieldsSection(model: model)
+        WorkOrderEvidenceSection(
+            model: model, prepareEvidence: prepareEvidence,
+            evidenceAuthorization: evidenceAuthorization, pendingDiscard: $pendingEvidenceDiscard
+        )
+        WorkOrderValidationSection(model: model, authorization: authorization, evidenceAuthorization: evidenceAuthorization)
+        WorkOrderExecutionSection(model: model, authorization: authorization)
+        WorkOrderSafetySection(
+            model: model, authorization: authorization,
+            showCancellation: $showCancellation,
+            showCancellationResolution: $showCancellationResolution
+        )
     }
 
     private func prepareEvidence() {
@@ -156,6 +164,15 @@ struct WorkOrdersScreen: View {
         }
     }
 
+    private var isReservationFresh: Bool { model.reservation?.isConfirmedAndFresh == true }
+
+    /// Redraws once when the reservation runs out, so the confirmed badge goes.
+    private var reservationAwarePhaseOverlay: some View {
+        TimelineView(.explicit([.now, model.reservation?.expiresAt ?? .now])) { _ in
+            phaseOverlay
+        }
+    }
+
     @ViewBuilder private var phaseOverlay: some View {
         switch model.phase {
         case .validating, .reserving, .requestingApproval, .beginningExecution, .completing, .resolvingCancellation:
@@ -168,6 +185,16 @@ struct WorkOrdersScreen: View {
                 .padding()
                 .background(.thinMaterial, in: Capsule())
                 .accessibilityIdentifier("work-order.pending-overlay")
+        case .reserved where !isReservationFresh, .approved where !isReservationFresh:
+            Label("Reservation expired. No physical execution is enabled.", systemImage: "clock.badge.xmark")
+                .padding()
+                .background(.thinMaterial, in: Capsule())
+                .accessibilityIdentifier("work-order.expired-overlay")
+        case .executing where !isReservationFresh:
+            Label("Reserved time is over. You can still complete this order.", systemImage: "clock.badge.exclamationmark")
+                .padding()
+                .background(.thinMaterial, in: Capsule())
+                .accessibilityIdentifier("work-order.overtime-overlay")
         case .reserved, .approved, .executing, .completed:
             Label("Confirmed state", systemImage: "checkmark.circle.fill")
                 .padding()
@@ -256,7 +283,7 @@ struct WorkOrdersScreen: View {
                             )
                         }
                     }
-                    .disabled(cancellationResolutionReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled([cancellationResolutionReason, physicalAttestation].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
             }
         }

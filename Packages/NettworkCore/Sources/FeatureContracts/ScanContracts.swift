@@ -45,6 +45,16 @@ public protocol ScanCapturing: Sendable {
     func requestPermission() async -> ScanCaptureAvailability
     func start() async throws
     func stop() async
+    /// Called when the camera view closes on its own: the user dismissed it or scanning became unavailable.
+    func setEndHandler(_ handler: @escaping @MainActor @Sendable () async -> Void) async
+    /// Shows a message on a camera view that covers the screen.
+    func showStatus(_ message: String) async
+}
+
+extension ScanCapturing {
+    /// For captures without a view of their own.
+    public func setEndHandler(_ handler: @escaping @MainActor @Sendable () async -> Void) async {}
+    public func showStatus(_ message: String) async {}
 }
 
 public protocol ScannedObjectResolving: Sendable {

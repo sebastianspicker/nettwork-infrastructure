@@ -13,7 +13,6 @@ struct InfrastructureWorkbenchScreen: View {
     private let ipam: IPAMWorkspaceModel
     private let trace: TraceInspectionModel
     private let sectionDestination: (AppSection) -> AnyView
-    @State private var objectMode: WorkbenchObjectMode = .overview
 
     @SceneStorage("workbench.inspector.is-presented") private var isInspectorPresented = false
 
@@ -37,7 +36,12 @@ struct InfrastructureWorkbenchScreen: View {
         NavigationSplitView {
             InfrastructureWorkbenchSidebar(inventory: inventory, router: router, onSelect: openObject)
         } detail: {
-            workbenchCenter
+            // Rebuilt when the section or object changes, so a screen pushed for the previous one does not stay open.
+            NavigationStack {
+                workbenchCenter
+                    .appDestinations()
+            }
+            .id(stackIdentity)
         }
         .navigationSplitViewStyle(.balanced)
         .inspector(isPresented: $isInspectorPresented) {
@@ -72,22 +76,12 @@ struct InfrastructureWorkbenchScreen: View {
             await inventory.loadHistory()
             await inventory.loadSiteOptions()
         }
+        .refreshesWithWorkspace { await inventory.refresh() }
         // `initial` also applies a link that launched the app, before this view existed.
         .onChange(of: router.deepLinkRequest, initial: true) { _, request in
             guard let request else { return }
             router.deepLinkRequest = nil
-            switch request.route {
-            case .object(let identifier):
-                router.selectedSection = .explore
-                isInspectorPresented = true
-                Task { await inventory.select(ObjectID(identifier)) }
-            case .section(let section):
-                router.selectedSection = section
-            }
-        }
-        .onChange(of: router.selectedSection) { _, section in
-            guard let section, let mode = WorkbenchObjectMode(section: section) else { return }
-            objectMode = mode
+            open(request.route)
         }
         .accessibilityIdentifier("workbench")
     }
@@ -96,7 +90,7 @@ struct InfrastructureWorkbenchScreen: View {
     private var workbenchCenter: some View {
         if let section = router.selectedSection, WorkbenchObjectMode(section: section) != nil {
             WorkbenchObjectCenter(
-                mode: $objectMode,
+                mode: $router.workbenchMode,
                 router: router,
                 inventory: inventory,
                 topology: topology,
@@ -160,8 +154,31 @@ struct InfrastructureWorkbenchScreen: View {
         .accessibilityIdentifier("workbench.tools.\(section.rawValue)")
     }
 
+    private func open(_ route: AppRoute) {
+        switch route {
+        case .object(let identifier):
+            router.selectedSection = .explore
+            isInspectorPresented = true
+            Task { await inventory.select(ObjectID(identifier)) }
+        case .section(let section):
+            router.selectedSection = section
+        case .trace(let objectID):
+            router.selectedSection = .trace
+            Task { await inventory.select(objectID) }
+        case .rack(let objectID):
+            router.selectedSection = .racks
+            Task { await inventory.select(objectID) }
+        }
+    }
+
+    private var stackIdentity: String {
+        guard let section = router.selectedSection else { return "none" }
+        let object = WorkbenchObjectMode(section: section) == nil ? nil : inventory.selectedDetails?.result.id.description
+        return "\(section.rawValue) \(object ?? "")"
+    }
+
     private func openObject(_: ObjectID) {
-        router.selectedSection = .explore
+        router.openObject()
     }
 }
 
@@ -267,7 +284,7 @@ private struct WorkbenchObjectCenter: View {
     private var modeContent: some View {
         switch mode {
         case .overview:
-            WorkbenchOverview(details: inventory.selectedDetails, state: inventory.state)
+            WorkbenchOverview(details: inventory.selectedDetails, state: inventory.selectionState)
         case .physical:
             WorkbenchPhysicalMode(
                 details: inventory.selectedDetails,
@@ -279,9 +296,12 @@ private struct WorkbenchObjectCenter: View {
                 model: ipam
             )
         case .trace:
-            WorkbenchTraceMode(details: inventory.selectedDetails, trace: trace, inventory: inventory)
+            WorkbenchTraceMode(details: inventory.selectedDetails, trace: trace, inventory: inventory) { objectID in
+                selectedMode.wrappedValue = .overview
+                Task { await inventory.select(objectID) }
+            }
         case .history:
-            WorkbenchHistory(details: inventory.selectedDetails, state: inventory.state)
+            WorkbenchHistory(details: inventory.selectedDetails, state: inventory.selectionState)
         }
     }
 
@@ -322,8 +342,8 @@ struct WorkbenchSelectionGuidance: View {
 
 private func workbenchStateMessage(_ state: InventoryPresentationState) -> String {
     switch state {
-    case .loading: "Loading inventory…"
-    case .ready, .empty: "Choose a result, favorite, or recent object from the inventory sidebar."
+    case .loading: "Loading object…"
+    case .ready, .empty: "Search, or choose a favorite or recent object."
     case .offline(let message), .pending(let message), .conflict(let message),
         .quarantined(let message), .permissionDenied(let message), .unavailable(let message):
         message

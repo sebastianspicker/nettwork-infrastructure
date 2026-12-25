@@ -1,230 +1,200 @@
-import Foundation
+import FeatureContracts
 import NetworkModel
-import Observation
 import SwiftUI
-import WorkspaceChangeControl
 
-private enum TopologyEditorMode: String, CaseIterable, Identifiable {
-    case connect, disconnect, move, removeDevice, markUnavailable
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .connect: "Connect"
-        case .disconnect: "Disconnect"
-        case .move: "Move"
-        case .removeDevice: "Remove device"
-        case .markUnavailable: "Mark unavailable"
+struct TopologyWorkOrderDraftScreen: View {
+    @Bindable var model: TopologyWorkspaceModel
+
+    var body: some View {
+        Form {
+            TopologySelectedSection(model: model)
+            Section("Change") {
+                Picker("Action", selection: $model.changeInput.mode) {
+                    ForEach(TopologyEditorMode.allCases) { Text($0.title).tag($0) }
+                }
+                modeFields
+                Button("Preview change", action: preview)
+                    .accessibilityIdentifier("topology.prepareWorkOrder")
+                TopologyProposal(model: model)
+            }
+            TopologyWorkOrderFields(model: model, stageIdentifier: "topology.stageWorkOrder")
+        }
+        .disabled(model.isStaging)
+        .navigationTitle("Cabling or device change")
+        .onAppear { model.discardProposal() }
+    }
+
+    @ViewBuilder
+    private var modeFields: some View {
+        switch model.changeInput.mode {
+        case .connect: TopologyCableFields(input: $model.changeInput)
+        case .disconnect, .move: EmptyView()
+        case .removeDevice: TopologyDevicePicker(model: model, selectedDeviceID: $model.changeInput.deviceID)
+        case .markUnavailable: TopologyAvailabilityPicker(model: model, input: $model.changeInput)
+        }
+    }
+
+    private func preview() {
+        switch model.changeInput.mode {
+        case .connect: previewConnection()
+        case .disconnect: model.prepareDisconnect()
+        case .move: model.prepareMove()
+        case .removeDevice: Task { await model.prepareRemoveDevice(deviceID: model.changeInput.deviceID) }
+        case .markUnavailable: model.prepareMarkPortUnavailable(portID: model.changeInput.portID, isUnavailable: model.changeInput.isUnavailable)
+        }
+    }
+
+    private func previewConnection() {
+        let meters: Double?
+        switch CableLength(model.changeInput.cableLength) {
+        case .none: meters = nil
+        case let .meters(value): meters = value
+        case .invalid: return model.invalidateDraft("Enter the cable length as a positive number, or leave it empty.")
+        }
+        model.prepareConnect(
+            assetCode: model.changeInput.cableAssetCode, kind: model.changeInput.cableKind, color: model.changeInput.cableColor, lengthMeters: meters)
+    }
+}
+
+/// The previewed change, or why there is none.
+struct TopologyProposal: View {
+    let model: TopologyWorkspaceModel
+
+    var body: some View {
+        if let message = model.draftValidationMessage {
+            Label(message, systemImage: NettworkStatusRole.conflict.symbolName)
+                .foregroundStyle(Color.nettworkConflict)
+        } else if let summary = model.proposalSummary {
+            Label(summary, systemImage: "checkmark.circle")
         }
     }
 }
 
-struct TopologyWorkOrderDraftScreen: View {
+/// Title, ticket and notes, and the button that adds the previewed change to Work Orders.
+struct TopologyWorkOrderFields: View {
     @Bindable var model: TopologyWorkspaceModel
-    @State private var title = ""
-    @State private var ticket = ""
-    @State private var notes = ""
-    @State private var editorMode: TopologyEditorMode = .connect
-    @State private var cableAssetCode = ""
-    @State private var cableKind: CableKind = .patchCord
-    @State private var cableColor = ""
-    @State private var cableLength = ""
-    @State private var selectedCableID: ObjectID?
-    @State private var selectedDeviceID: ObjectID?
-    @State private var selectedAvailabilityPortID: ObjectID?
-    @State private var isUnavailable = true
+    let stageIdentifier: String
 
     var body: some View {
-        Form {
-            TopologySelectedSection(model: model, selectedCableID: $selectedCableID)
-            TopologyPhysicalChangeSection(
-                model: model, editorMode: $editorMode, cableAssetCode: $cableAssetCode,
-                cableKind: $cableKind, cableColor: $cableColor, cableLength: $cableLength,
-                selectedDeviceID: $selectedDeviceID, selectedAvailabilityPortID: $selectedAvailabilityPortID,
-                isUnavailable: $isUnavailable, actionSummary: actionSummary, prepareDraft: prepareDraft
-            )
-            TopologyWorkOrderFields(title: $title, ticket: $ticket, notes: $notes)
-            TopologyStageDraftButton(model: model, title: title, ticket: ticket, stage: stageDraft)
+        Section {
+            TextField("Title", text: $model.requestInput.title)
+            TextField("Ticket", text: $model.requestInput.ticket)
+            TextField("Notes (optional)", text: $model.requestInput.notes, axis: .vertical)
+            Button("Add to work orders") {
+                Task { await model.stage() }
+            }
+            .disabled(model.proposedAction == nil || model.isStaging || isBlank(model.requestInput.title) || isBlank(model.requestInput.ticket))
+            .accessibilityIdentifier(stageIdentifier)
             TopologyStagingFeedback(model: model)
-        }
-        .navigationTitle("Stage topology work")
-        .onAppear { selectedCableID = model.selectedCableID }
-    }
-
-    private func stageDraft() { Task { await model.stage(title: title, ticket: ticket, notes: notes) } }
-
-    private func prepareDraft() {
-        switch editorMode {
-        case .connect:
-            let length = cableLength.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Double(cableLength)
-            model.prepareConnect(assetCode: cableAssetCode, kind: cableKind, color: cableColor, lengthMeters: length)
-        case .disconnect: model.prepareDisconnect()
-        case .move: model.prepareMove()
-        case .removeDevice:
-            Task { await model.prepareRemoveDevice(deviceID: selectedDeviceID) }
-        case .markUnavailable: model.prepareMarkPortUnavailable(portID: selectedAvailabilityPortID, isUnavailable: isUnavailable)
+        } header: {
+            Text("Work order")
+        } footer: {
+            Text("Preview the change and enter a title and ticket. Nothing changes until the work order is completed.")
         }
     }
 
-    private var actionSummary: String {
-        guard let action = model.proposedAction else { return "Prepare a command from selected ports or a mirrored cable before staging." }
-        switch action {
-        case let .connect(command):
-            return "Connect \(command.cable.assetCode.value) using \(command.cable.medium.rawValue) "
-                + "\(command.cable.connectorA.rawValue)/\(command.cable.connectorB.rawValue)."
-        case let .disconnect(command): return "Disconnect mirrored cable \(command.cableID.description)."
-        case let .move(command): return "Move cable \(command.cableID.description) to two selected typed endpoints."
-        case let .remove(command): return "Remove mirrored device \(command.deviceID.description) after cable validation."
-        case let .deviceDecommission(decommission): return "Decommission \(decommission.device.name) with its exact placement and floor-plan dependencies."
-        case let .markUnavailable(command): return "Mark port \(command.portID.description) \(availabilityDescription(command.isUnavailable))."
-        case .hierarchy: return "Apply the selected hierarchy change after work-order reservation and approval."
-        }
-    }
-
-    private func availabilityDescription(_ isUnavailable: Bool) -> String {
-        isUnavailable ? "unavailable" : "available"
+    private func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
 private struct TopologySelectedSection: View {
-    @Bindable var model: TopologyWorkspaceModel
-    @Binding var selectedCableID: ObjectID?
+    let model: TopologyWorkspaceModel
 
     var body: some View {
-        Section("Selected topology") {
-            Text("\(model.selectedPorts.count) port(s) selected")
-            ForEach(model.selectedPorts) { Text("\($0.deviceName) · \($0.label) · \($0.medium.rawValue) · \($0.connector.rawValue)") }
-            if model.cables.isEmpty {
-                Text("No mirrored cables are available for disconnect or move.").foregroundStyle(.secondary)
-            } else {
-                Picker("Cable", selection: $selectedCableID) {
-                    Text("Select a cable").tag(ObjectID?.none)
-                    ForEach(model.cables) { Text("\($0.assetCode.value) · \($0.summary)").tag(Optional($0.id)) }
+        Section {
+            ForEach(model.selectedPorts) { port in
+                LabeledContent(port.label, value: "\(port.deviceName), \(port.medium.rawValue) \(port.connector.rawValue.uppercased())")
+            }
+            if model.selectedPorts.isEmpty { Text("No ports selected").foregroundStyle(.secondary) }
+            if !model.cables.isEmpty {
+                NavigationLink {
+                    TopologyCablePicker(model: model)
+                } label: {
+                    LabeledContent("Cable", value: selectedCable?.assetCode.value ?? "None")
                 }
-                .onChange(of: selectedCableID) { _, value in model.selectCable(value) }
             }
+        } header: {
+            Text("Selection")
+        } footer: {
+            Text("Go back to select ports in the rack view.")
         }
     }
+
+    private var selectedCable: TopologyCableSnapshot? { model.cables.first { $0.id == model.selectedCableID } }
 }
 
-private struct TopologyPhysicalChangeSection: View {
-    @Bindable var model: TopologyWorkspaceModel
-    @Binding var editorMode: TopologyEditorMode
-    @Binding var cableAssetCode: String
-    @Binding var cableKind: CableKind
-    @Binding var cableColor: String
-    @Binding var cableLength: String
-    @Binding var selectedDeviceID: ObjectID?
-    @Binding var selectedAvailabilityPortID: ObjectID?
-    @Binding var isUnavailable: Bool
-    let actionSummary: String
-    let prepareDraft: () -> Void
+/// A searchable list instead of a menu, because a workspace can hold thousands of cables.
+private struct TopologyCablePicker: View {
+    let model: TopologyWorkspaceModel
+    @State private var search = ""
 
     var body: some View {
-        Section("Proposed physical change") {
-            TopologyActionPicker(editorMode: $editorMode)
-            if editorMode == .connect {
-                TopologyCableFields(
-                    assetCode: $cableAssetCode,
-                    kind: $cableKind,
-                    color: $cableColor,
-                    length: $cableLength
-                )
+        TopologySearchableList(items: model.cables, search: $search, text: { "\($0.assetCode.value) \($0.summary)" }) { cable in
+            TopologyPickerRow(title: cable.assetCode.value, detail: cable.summary, isSelected: cable.id == model.selectedCableID) {
+                model.selectCable(cable.id == model.selectedCableID ? nil : cable.id)
             }
-            if editorMode == .removeDevice { TopologyDevicePicker(model: model, selectedDeviceID: $selectedDeviceID) }
-            if editorMode == .markUnavailable {
-                TopologyAvailabilityPicker(
-                    model: model,
-                    selectedPortID: $selectedAvailabilityPortID,
-                    isUnavailable: $isUnavailable
-                )
-            }
-            Button("Prepare typed \(editorMode.title.lowercased()) command", action: prepareDraft).accessibilityIdentifier("topology.prepareWorkOrder")
-            if let message = model.draftValidationMessage { Text(message).font(.footnote).foregroundStyle(.orange) }
-            Text(actionSummary)
-            Text("This action remains a draft until the work-order workflow reserves and accepts it.").font(.footnote).foregroundStyle(.secondary)
         }
-    }
-}
-
-private struct TopologyActionPicker: View {
-    @Binding var editorMode: TopologyEditorMode
-    var body: some View {
-        Picker("Action", selection: $editorMode) { ForEach(TopologyEditorMode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+        .navigationTitle("Cable")
     }
 }
 
 private struct TopologyCableFields: View {
-    @Binding var assetCode: String
-    @Binding var kind: CableKind
-    @Binding var color: String
-    @Binding var length: String
+    @Binding var input: TopologyChangeInput
+
     var body: some View {
-        TextField("Cable asset code", text: $assetCode)
-        Picker("Cable kind", selection: $kind) { ForEach(CableKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-        TextField("Color (optional)", text: $color)
-        TextField("Length in meters (optional)", text: $length)
+        TextField("Cable asset code", text: $input.cableAssetCode)
+        Picker("Cable kind", selection: $input.cableKind) {
+            Text("Patch cord").tag(CableKind.patchCord)
+            Text("Fixed cable").tag(CableKind.fixed)
+            Text("Fibre link").tag(CableKind.fiberLink)
+        }
+        TextField("Color (optional)", text: $input.cableColor)
+        TextField("Length in metres (optional)", text: $input.cableLength)
+            #if os(iOS)
+                .keyboardType(.decimalPad)
+            #endif
     }
 }
 
 private struct TopologyDevicePicker: View {
-    @Bindable var model: TopologyWorkspaceModel
+    let model: TopologyWorkspaceModel
     @Binding var selectedDeviceID: ObjectID?
+    @State private var search = ""
+
     var body: some View {
-        Picker("Device to remove", selection: $selectedDeviceID) {
-            Text("Select a device").tag(ObjectID?.none)
-            ForEach(model.hierarchyDevices) { Text("\($0.name) · \($0.detail)").tag(Optional($0.id)) }
+        NavigationLink {
+            TopologySearchableList(items: model.hierarchyDevices, search: $search, text: { "\($0.name) \($0.detail)" }) { device in
+                TopologyPickerRow(title: device.name, detail: device.detail, isSelected: device.id == selectedDeviceID) {
+                    selectedDeviceID = device.id
+                }
+            }
+            .navigationTitle("Device")
+        } label: {
+            LabeledContent("Device", value: model.hierarchyDevices.first { $0.id == selectedDeviceID }?.name ?? "None")
         }
         .accessibilityIdentifier("topology.deviceForRemoval")
-        Text(
-            "The removal draft includes mirrored physical placement, floor-plan anchors, and logical interface dependencies. "
-                + "Disconnect its cables first."
-        )
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        Text("Also removes its rack position, floor-plan markers, interfaces and addresses. Disconnect its cables first.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
     }
 }
 
 private struct TopologyAvailabilityPicker: View {
-    @Bindable var model: TopologyWorkspaceModel
-    @Binding var selectedPortID: ObjectID?
-    @Binding var isUnavailable: Bool
+    let model: TopologyWorkspaceModel
+    @Binding var input: TopologyChangeInput
+    @State private var search = ""
+
     var body: some View {
-        Picker("Port", selection: $selectedPortID) {
-            Text("Select a port").tag(ObjectID?.none)
-            ForEach(model.ports) { Text("\($0.deviceName) · \($0.label)").tag(Optional($0.id)) }
+        NavigationLink {
+            TopologySearchableList(items: model.ports, search: $search, text: { "\($0.deviceName) \($0.label)" }) { port in
+                TopologyPickerRow(title: port.label, detail: port.deviceName, isSelected: port.id == input.portID) { input.portID = port.id }
+            }
+            .navigationTitle("Port")
+        } label: {
+            LabeledContent("Port", value: model.ports.first { $0.id == input.portID }.map { "\($0.deviceName) \($0.label)" } ?? "None")
         }
         .accessibilityIdentifier("topology.portAvailabilityTarget")
-        Toggle("Mark port unavailable", isOn: $isUnavailable).accessibilityIdentifier("topology.markPortUnavailable")
-    }
-}
-
-private struct TopologyWorkOrderFields: View {
-    @Binding var title: String
-    @Binding var ticket: String
-    @Binding var notes: String
-
-    var body: some View {
-        Section("Work order") {
-            TextField("Title", text: $title)
-            TextField("Ticket", text: $ticket)
-            TextField("Notes", text: $notes, axis: .vertical)
-        }
-    }
-}
-
-private struct TopologyStageDraftButton: View {
-    @Bindable var model: TopologyWorkspaceModel
-    let title: String
-    let ticket: String
-    let stage: () -> Void
-    var body: some View {
-        Button("Stage work-order draft", action: stage)
-            .disabled(
-                model.proposedAction == nil
-                    || model.isStaging
-                    || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || ticket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            )
-            .accessibilityIdentifier("topology.stageWorkOrder")
+        Toggle("Block this port", isOn: $input.isUnavailable).accessibilityIdentifier("topology.markPortUnavailable")
     }
 }

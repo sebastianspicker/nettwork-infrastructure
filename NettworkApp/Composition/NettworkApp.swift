@@ -49,6 +49,8 @@ private struct NettworkSceneRoot: View {
                 .id(ObjectIdentifier(launch.dependencies))
                 .environment(launch.dependencies.shell)
                 .tint(.nettworkAccent)
+                // The Mac's default form has no visible sections.
+                .formStyle(.grouped)
         }
         #if os(iOS)
             .background(IOSPresentationContextAnchor(context: presentationContext).frame(width: 0, height: 0))

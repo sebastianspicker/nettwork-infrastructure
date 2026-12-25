@@ -16,7 +16,6 @@ struct TransferScreen: View {
     /// Which flow the shared importer serves; kept after dismissal so the
     /// completion handler can route the selection.
     @State var importsCSVSelection = false
-    @State var archiveSaveMessage: String?
     @State var csvExportHandoffMessage: String?
     @State var pendingCSVActivation: PendingCSVActivation?
     @State var pendingArchiveRestore: PendingArchiveRestore?
@@ -31,7 +30,7 @@ struct TransferScreen: View {
     let restoreSource: (() -> (any ArchiveEntrySource)?)?
     /// Opens a user-selected archive package. Composition injects the
     /// platform package reader so this screen never constructs one itself.
-    let archivePackageSource: ((URL) throws -> any ArchiveEntrySource)?
+    let archivePackageSource: (@Sendable (URL) throws -> any ArchiveEntrySource)?
     let restoreAuthorization: (() -> AuthorizedOperationContext?)?
     let statusAnnouncer: any AccessibilityStatusAnnouncing
 
@@ -44,7 +43,7 @@ struct TransferScreen: View {
         csvExportDestination: (any CSVWorkspaceExportDestination)? = nil,
         exportAuthorization: (() -> AuthorizedOperationContext?)? = nil,
         restoreSource: (() -> (any ArchiveEntrySource)?)? = nil,
-        archivePackageSource: ((URL) throws -> any ArchiveEntrySource)? = nil,
+        archivePackageSource: (@Sendable (URL) throws -> any ArchiveEntrySource)? = nil,
         restoreAuthorization: (() -> AuthorizedOperationContext?)? = nil,
         statusAnnouncer: any AccessibilityStatusAnnouncing = AccessibilityStatusAnnouncer()
     ) {
@@ -125,7 +124,7 @@ struct TransferScreen: View {
                 Button("Cancel", role: .cancel) {}
                     .accessibilityIdentifier("transfer.csv.activate.cancel")
             } message: { pending in
-                Text("Activate exactly \(pending.plan.totalRecordCount) validated records with canonical digest \(pending.plan.canonicalSHA256)?")
+                Text(TransferWording.csvActivation(pending.plan))
             }
             .confirmationDialog(
                 "Restore verified archive?",
@@ -140,10 +139,7 @@ struct TransferScreen: View {
                 Button("Cancel", role: .cancel) {}
                     .accessibilityIdentifier("transfer.archive.restore.cancel")
             } message: { pending in
-                Text(
-                    "Restore the verified archive from \(pending.presentation.sourceWorkspaceID.description) "
-                        + "into \(pending.presentation.targetWorkspaceID.description)?"
-                )
+                Text(TransferWording.restore(pending.presentation))
             }
     }
 
@@ -169,10 +165,15 @@ struct TransferScreen: View {
                 .accessibilityIdentifier("transfer.csv.dry-run")
             switch model.csvState {
             case .idle: Text("Review the files first. Apply the validated import when you are ready.").foregroundStyle(.secondary)
-            case .dryRunning: ProgressView("Validating CSV without changing the workspace")
+            case .dryRunning:
+                ProgressView("Validating CSV without changing the workspace")
+                Button("Cancel validation", role: .cancel) { model.cancelCSVImport() }
+                    .accessibilityIdentifier("transfer.csv.cancel-dry-run")
             case .awaitingActivation(let plan):
                 LabeledContent("Validated records", value: "\(plan.totalRecordCount)")
-                LabeledContent("Canonical digest", value: String(plan.canonicalSHA256.prefix(16)) + "…")
+                DisclosureGroup("Details") {
+                    LabeledContent("Content digest", value: String(plan.canonicalSHA256.prefix(16)) + "…")
+                }
                 Button("Activate validated import", role: .destructive) {
                     pendingCSVActivation = PendingCSVActivation(plan: plan)
                 }
@@ -209,10 +210,14 @@ struct TransferScreen: View {
                 .disabled(restoreAuthorization == nil || !model.canBeginArchiveVerification)
                 .accessibilityIdentifier("transfer.archive.verify")
             TransferArchiveStateContent(
-                model: model, archiveSaveMessage: archiveSaveMessage,
+                model: model,
                 saveArchive: presentArchiveExporter,
                 queueRestore: { pendingArchiveRestore = $0 }
             )
+            if let message = model.archiveSaveMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("transfer.archive.save-status")
+            }
         }
     }
 
@@ -252,7 +257,6 @@ struct TransferScreen: View {
 
 private struct TransferArchiveStateContent: View {
     @Bindable var model: TransferFeatureViewModel
-    let archiveSaveMessage: String?
     let saveArchive: (ArchiveExportDocument) -> Void
     let queueRestore: (PendingArchiveRestore) -> Void
 
@@ -260,7 +264,7 @@ private struct TransferArchiveStateContent: View {
         switch model.archiveState {
         case .idle: TransferArchiveIdleState(isCancelling: model.isArchiveOperationInFlight)
         case .exporting: NettworkLoadingState("Creating complete archive")
-        case .exported(let document): TransferArchiveExportedState(document: document, message: archiveSaveMessage, save: saveArchive)
+        case .exported(let document): TransferArchiveExportedState(document: document, save: saveArchive)
         case .verifyingRestore: TransferArchiveVerifyingState(model: model)
         case .readyToRestore(let preview): TransferArchiveReadyState(model: model, preview: preview, queueRestore: queueRestore)
         case .restoring: NettworkLoadingState("Restoring workspace")
@@ -289,7 +293,6 @@ private struct TransferArchiveIdleState: View {
 
 private struct TransferArchiveExportedState: View {
     let document: ArchiveExportDocument
-    let message: String?
     let save: (ArchiveExportDocument) -> Void
     var body: some View {
         NettworkNotice(
@@ -300,7 +303,6 @@ private struct TransferArchiveExportedState: View {
         LabeledContent("Archive root digest", value: String(document.manifest.rootSHA256.prefix(16)) + "…")
         Text("Completion marker created \(document.completionMarker.completedAt.formatted())").font(.footnote).foregroundStyle(.secondary)
         Button("Save Archive") { save(document) }.accessibilityIdentifier("transfer.archive.save")
-        if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
     }
 }
 

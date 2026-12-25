@@ -17,7 +17,7 @@ extension OperationsFeatureViewModel {
             var merged = Dictionary(stagedDrafts.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
             for staged in drafts { merged[staged.id] = staged }
             stagedDrafts = merged.values
-                .filter { !workOrderIDs.contains($0.id) }
+                .filter { !workOrderIDs.contains($0.id) && !discardedDraftIDs.contains($0.id) }
                 .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             workOrderListError = nil
         } catch {
@@ -52,7 +52,9 @@ extension OperationsFeatureViewModel {
     }
 
     private func adopt(_ reopened: ReopenedWorkOrder) {
+        if reservation == nil { rememberDraftEdits() }
         evidenceItems = []
+        hasReopenedEvidence = !reopened.draft.evidence.isEmpty
         draft = reopened.draft
         reservation = reopened.reservation
         if let digest = reopened.reservation?.exactIntentDigest {
@@ -80,6 +82,7 @@ extension OperationsFeatureViewModel {
         let released = draft
         reservation = nil
         evidenceItems = []
+        hasReopenedEvidence = false
         isReleasedWorkOrder = false
         draft = WorkOrderDraft(
             title: released.title, kind: released.kind, ticket: released.ticket, notes: released.notes, resourceKeys: released.resourceKeys,
@@ -96,6 +99,10 @@ extension OperationsFeatureViewModel {
         }
         guard let reservation, [.reserved, .approved, .executing].contains(reservation.workOrderStatus), !reservation.isConfirmedAndFresh else {
             return nil
+        }
+        if phase == .executing {
+            return "The reserved time ended at \(reservation.expiresAt.formatted()), but the resources are still locked for this order. "
+                + "Complete it when the work is done, or request cancellation."
         }
         switch reservation.confirmation {
         case .pending:

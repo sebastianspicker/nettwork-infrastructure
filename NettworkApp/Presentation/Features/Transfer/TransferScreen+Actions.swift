@@ -101,12 +101,13 @@ extension TransferScreen {
 
     func beginExport() {
         guard let context = exportAuthorization?() else { return }
-        archiveSaveMessage = nil
+        model.archiveSaveMessage = nil
         Task { await model.exportArchive(authorization: context) }
     }
 
     func beginVerifyRestore() {
         guard restoreAuthorization != nil, model.canBeginArchiveVerification else { return }
+        model.archiveSaveMessage = nil
         if let source = restoreSource?() {
             verifyRestore(source: source)
         } else {
@@ -136,7 +137,7 @@ extension TransferScreen {
                 archiveDocument = NettworkArchiveDocument()
                 isArchiveExporterPresented = true
             } catch {
-                archiveSaveMessage = error.localizedDescription
+                model.archiveSaveMessage = error.localizedDescription
             }
         }
     }
@@ -145,31 +146,30 @@ extension TransferScreen {
         switch result {
         case .success(let url):
             Task {
-                do {
-                    let document = try await model.prepareArchiveExportHandoff()
-                    // The write can be up to the archive size limit; keep it off the main actor.
-                    try await Task.detached { try NettworkArchiveDocument.publish(document, to: url) }.value
-                    archiveSaveMessage = "Archive saved to the selected location."
-                } catch {
-                    NettworkArchiveDocument.discardUnpublishedPlaceholder(at: url)
-                    archiveSaveMessage = "The archive was not saved. \(error.localizedDescription)"
-                }
+                // The write can be up to the archive size limit; keep it off the main actor.
+                await model.saveArchive(
+                    publish: { document in try await Task.detached { try NettworkArchiveDocument.publish(document, to: url) }.value },
+                    discardPlaceholder: { NettworkArchiveDocument.discardUnpublishedPlaceholder(at: url) })
             }
         case .failure(let error):
-            archiveSaveMessage = error.localizedDescription
+            model.archiveSaveMessage = error.localizedDescription
         }
     }
 
     func selectArchiveForRestore(_ result: Result<[URL], Error>) {
         guard let context = restoreAuthorization?() else { return }
-        do {
-            let urls = try result.get()
-            guard let url = urls.first, let archivePackageSource else {
-                throw TransferDocumentError.invalidPackage
+        Task {
+            do {
+                let urls = try result.get()
+                guard let url = urls.first, let archivePackageSource else {
+                    throw TransferDocumentError.invalidPackage
+                }
+                // Indexing walks the whole package; keep it off the main actor.
+                let source = try await Task.detached { try archivePackageSource(url) }.value
+                verifyRestore(source: source, authorization: context)
+            } catch {
+                model.reportArchiveSelectionFailure(error)
             }
-            verifyRestore(source: try archivePackageSource(url), authorization: context)
-        } catch {
-            model.reportArchiveSelectionFailure(error)
         }
     }
 
@@ -199,7 +199,7 @@ extension TransferScreen {
         case .exported: "Verified archive export is ready to save."
         case .verifyingRestore: "Verifying archive before any restore."
         case .readyToRestore: "Verified archive is ready for explicit restore confirmation."
-        case .restoring: "Restoring through authorized staging."
+        case .restoring: "Restoring the archive."
         case .restored: "Archive restore completed by the authorized service."
         case .failed(let message): message
         }

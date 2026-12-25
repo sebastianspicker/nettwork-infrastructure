@@ -31,7 +31,7 @@ public struct IntentDigest: Codable, Hashable, Sendable {
     }
 
     /// Canonical lowercase hexadecimal, suitable for exact comparisons and logs.
-    public var hexadecimalString: String { bytes.map { String(format: "%02x", $0) }.joined() }
+    public var hexadecimalString: String { bytes.lowercaseHexadecimal }
 }
 
 extension Data {

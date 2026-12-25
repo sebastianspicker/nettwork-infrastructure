@@ -15,7 +15,7 @@ public enum LocalWorkspaceIdentityError: Error, Equatable, Sendable {
 extension LocalWorkspaceIdentityError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .missing: "The local workspace identity does not exist."
+        case .missing: "This device has workspace data, but the file that identifies it is missing. Restore the app data from a backup."
         case .corrupt: "The local workspace identity file is corrupt and was left untouched."
         case .readFailed(let reason): "The local workspace identity could not be read: \(reason)"
         case .writeFailed(let reason): "The local workspace identity could not be written: \(reason)"

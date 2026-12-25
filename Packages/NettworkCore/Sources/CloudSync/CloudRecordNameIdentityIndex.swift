@@ -34,6 +34,18 @@ public protocol CloudRecordNameIdentityIndex: Sendable {
     func store(
         _ identity: CloudRecordNameIdentity, in namespace: PersistenceNamespace, maximumEntries: Int
     ) async throws
+    /// Stores every identity of one fetch event. A later entry for the same record replaces an earlier one.
+    func store(
+        _ identities: [CloudRecordNameIdentity], in namespace: PersistenceNamespace, maximumEntries: Int
+    ) async throws
+}
+
+extension CloudRecordNameIdentityIndex {
+    public func store(
+        _ identities: [CloudRecordNameIdentity], in namespace: PersistenceNamespace, maximumEntries: Int
+    ) async throws {
+        for identity in identities { try await store(identity, in: namespace, maximumEntries: maximumEntries) }
+    }
 }
 
 public enum CloudRecordNameIdentityIndexError: Error, Hashable, Sendable {

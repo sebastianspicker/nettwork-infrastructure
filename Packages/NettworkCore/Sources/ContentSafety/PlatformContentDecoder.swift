@@ -63,10 +63,10 @@ import Foundation
             let validBoxes = allPageBoxesAreValid(in: document)
             guard let selectedPage else { throw ContentSafetyError.missingSelectedPDFPage }
             guard let page = document.page(at: selectedPage) else { throw ContentSafetyError.invalidSelectedPDFPage }
-            let bounds = page.bounds(for: .mediaBox)
-            let scale = min(CGFloat(outputEdgeLimit) / bounds.width, CGFloat(outputEdgeLimit) / bounds.height, 1)
-            let width = max(1, Int((bounds.width * scale).rounded(.down)))
-            let height = max(1, Int((bounds.height * scale).rounded(.down)))
+            let size = displayedSize(of: page)
+            let scale = pdfScale(for: size, outputEdgeLimit: outputEdgeLimit)
+            let width = max(1, Int((size.width * scale).rounded(.down)))
+            let height = max(1, Int((size.height * scale).rounded(.down)))
             guard
                 let context = CGContext(
                     data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -76,14 +76,26 @@ import Foundation
             else { throw ContentSafetyError.decodeFailed }
             context.setFillColor(CGColor(gray: 1, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            context.scaleBy(x: CGFloat(width) / bounds.width, y: CGFloat(height) / bounds.height)
-            context.translateBy(x: 0, y: bounds.height)
-            context.scaleBy(x: 1, y: -1)
+            context.scaleBy(x: CGFloat(width) / size.width, y: CGFloat(height) / size.height)
+            // `draw` applies the page rotation and box origin; the bitmap already has the PDF's y-up axis.
             page.draw(with: .mediaBox, to: context)
             guard let image = context.makeImage() else { throw ContentSafetyError.decodeFailed }
             let decoded = DecodedContent(
                 sourceType: .pdf, width: width, height: height, pageCount: document.pageCount, pageBoxesAreFiniteAndBounded: validBoxes)
             return (decoded, try encode(image, outputByteLimit: outputByteLimit))
+        }
+
+        /// The media box is reported unrotated; a quarter turn swaps the displayed sides.
+        private func displayedSize(of page: PDFPage) -> CGSize {
+            let box = page.bounds(for: .mediaBox).size
+            return page.rotation % 180 == 0 ? box : CGSize(width: box.height, height: box.width)
+        }
+
+        /// About 200 dots per inch, lowered as far as the output edge and pixel limits require.
+        private func pdfScale(for size: CGSize, outputEdgeLimit: Int) -> CGFloat {
+            let edge = CGFloat(outputEdgeLimit)
+            let pixelScale = (CGFloat(ContentSafetyService.maximumInputPixels) / (size.width * size.height)).squareRoot()
+            return min(200 / 72, edge / size.width, edge / size.height, pixelScale)
         }
 
         private func allPageBoxesAreValid(in document: PDFDocument) -> Bool {

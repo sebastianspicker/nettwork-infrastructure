@@ -129,19 +129,13 @@ public enum CSVExport {
     /// a formula. A literal leading apostrophe is doubled, making the escape
     /// exactly reversible by `decodedCell`.
     public static func escapedCell(_ value: String) -> String {
-        if value.first == "'" { return "'" + value }
-        let candidate = value.drop(while: isLeadingInvisible)
-        guard let first = candidate.first, "=+-@".contains(first) else { return value }
-        return "'" + value
+        value.unicodeScalars.first == "'" || startsFormula(value.unicodeScalars) ? "'" + value : value
     }
 
     public static func decodedCell(_ value: String) -> String {
-        guard value.first == "'" else { return value }
-        let remainder = String(value.dropFirst())
-        if remainder.first == "'" { return remainder }
-        let candidate = remainder.drop(while: isLeadingInvisible)
-        guard let first = candidate.first, "=+-@".contains(first) else { return value }
-        return remainder
+        guard value.unicodeScalars.first == "'" else { return value }
+        let remainder = String(value.unicodeScalars.dropFirst())
+        return remainder.unicodeScalars.first == "'" || startsFormula(remainder.unicodeScalars) ? remainder : value
     }
 
     public static func encode(rows: [[String]]) -> Data {
@@ -149,8 +143,11 @@ public enum CSVExport {
         return Data((body.isEmpty ? body : body + "\r\n").utf8)
     }
 
-    private static func isLeadingInvisible(_ character: Character) -> Bool {
-        character.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }
+    /// Compares code points: a combining mark after `=` forms one character with it, but a spreadsheet still reads the `=`.
+    private static func startsFormula(_ scalars: String.UnicodeScalarView) -> Bool {
+        let invisible = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        guard let first = scalars.first(where: { !invisible.contains($0) }) else { return false }
+        return ["=", "+", "-", "@"].contains(first)
     }
 
     private static func encodeCell(_ raw: String) -> String {

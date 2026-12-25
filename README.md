@@ -1,10 +1,10 @@
+<!-- markdownlint-disable MD013 -->
+
 # Nettwork
 
 > **Archived proof of concept.** This repository is no longer maintained and is provided "as is", without warranty or support. It shows that network inventory, cabling, racks and IP address management for a small organisation can be done with open-source software on iPhone, iPad and Mac, instead of buying a commercial DCIM or IPAM product. **Alternatives:** [NetBox](https://github.com/netbox-community/netbox), [Nautobot](https://github.com/nautobot/nautobot), [phpIPAM](https://phpipam.net/). See [Alternatives](#alternatives).
 
 Network inventory, cabling, racks, and IP address management.
-
-<!-- markdownlint-disable MD013 -->
 
 Nettwork helps you document what is in a network, where it lives, and how it
 connects. It brings equipment inventory, cable paths, racks, floor plans, IP
@@ -81,12 +81,13 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory site
 ```
 
 Open <http://127.0.0.1:4173/>. Browse the location tree, select an object, switch
-between workbench tabs, and inspect a connection path. Changes stay in browser
-memory and reset when you reload.
+between the five views, and follow a connection path. Every connected port of the
+sample switch has its own path. Changes to work orders stay in browser memory and
+reset when you reload; the browser only remembers a light or dark choice.
 
-Search by asset, location, cable, VLAN, or the sample address `10.42.120.17`.
-Use the arrow keys to move through matches, Enter to select one, and Escape to
-dismiss search. Unmatched searches show an explicit empty state.
+Search by port, device, cable label such as `HORIZ-4B-017`, VLAN, or the sample
+address `10.42.120.17`. Use the arrow keys to move through matches, Enter to select
+one, and Escape to clear the search. The arrow keys also move between ports.
 
 The demo is maintained separately from SwiftUI. Its inventory, connection
 status, event history, and work orders are bundled examples, with no live
@@ -99,39 +100,39 @@ app or a live network. Open an image to see it at full size.
 
 ### Explore a location
 
-The overview shows rack capacity, connected port counts, and work needing
-attention, alongside the location tree and object inspector.
+The overview shows used rack space, the state of every switch port, and open
+work, alongside the location tree and the details of the selected object.
 
-![Browser demo overview with rack capacity, an attention queue, and the location tree](docs/screenshots/demo-overview.png)
+![Browser demo overview with rack space, a 48-port grid, open work, and the location tree](docs/screenshots/demo-overview.png)
 
 ### Inspect the rack
 
-The physical view places equipment in a rack elevation so you can relate an
-object to its position and neighboring hardware.
+The physical view draws the rack to scale, front and rear, so you can relate a
+port to its device, its rack unit, and the neighboring hardware.
 
-![Browser demo physical view showing the rack elevation and equipment](docs/screenshots/demo-physical.png)
+![Browser demo physical view showing the port grid and a rack elevation drawn to scale](docs/screenshots/demo-physical.png)
 
-### Read the logical connections
+### Read the address space
 
-The logical view shows the sample network relationships alongside the selected
-object's details.
+The logical view maps every address of the sample prefix and marks the one the
+selected object uses.
 
-![Browser demo logical view showing sample network connections](docs/screenshots/demo-logical.png)
+![Browser demo logical view showing assigned, reserved, and free addresses of a prefix](docs/screenshots/demo-logical.png)
 
 ### Follow a cable path
 
 Trace a sample desk connection through its outlet, patch panel, and switch
-port, with path details and event history in view.
+port, with the label, type, and length of every cable.
 
 ![Browser demo trace from a desk through an outlet and patch panel to a switch](docs/screenshots/demo-trace.png)
 
 ### Use a smaller screen
 
-The compact browser layout stacks capacity cards and the attention queue for
-smaller screens.
+On a phone the cable path runs from top to bottom, and the location tree and
+details open as panels.
 
 <!-- markdownlint-disable-next-line MD033 -->
-<img src="docs/screenshots/demo-mobile.png" alt="Browser demo overview in a narrow mobile viewport" width="390">
+<img src="docs/screenshots/demo-mobile.png" alt="Browser demo cable path in a narrow mobile viewport" width="390">
 
 ## Build the native app
 
@@ -181,7 +182,7 @@ local workspace; only the Alpha Local configuration does.
 | `NettworkApp/` | SwiftUI screens, app composition, and Apple-platform adapters |
 | `Packages/NettworkCore/` | Swift libraries for the model, changes, persistence, sync, content safety, transfer, feature contracts, and production workspace services |
 | `site/` | Static browser demo and sample data |
-| `Design/Brand/` | Master icon, palette, and asset generation rules |
+| `Design/Brand/` | Mark, wordmark, palette, and asset generation rules |
 | `scripts/` | Validation, icon generation, and benchmark tools |
 
 ## Documentation
@@ -200,7 +201,7 @@ local workspace; only the Alpha Local configuration does.
 Nettwork is archived. These projects are maintained and cover related ground.
 
 | Project | What it is | Type | Link |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | NetBox | IPAM and DCIM source of truth | open source | [GitHub](https://github.com/netbox-community/netbox) |
 | Nautobot | Network source of truth and automation | open source | [GitHub](https://github.com/nautobot/nautobot) |
 | phpIPAM | Web IP address management | open source | [phpipam.net](https://phpipam.net/) |

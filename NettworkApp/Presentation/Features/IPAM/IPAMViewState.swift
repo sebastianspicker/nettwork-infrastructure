@@ -22,7 +22,7 @@ enum VLANMembershipStagingAction: String, CaseIterable, Identifiable {
 }
 
 enum IPAMWorkflowState: String {
-    case authoritative = "Authoritative"
+    case authoritative = "In use"
     case reserved = "Reserved"
     case planned = "Planned"
     case pending = "Pending"
@@ -50,6 +50,37 @@ enum IPAMWorkflowState: String {
         case .pending: .pending
         case .conflicting: .conflict
         }
+    }
+}
+
+extension VRFSnapshot {
+    var workflowState: IPAMWorkflowState {
+        if isConflicted { return .conflicting }
+        if isPending { return .pending }
+        return isPlanned ? .planned : .authoritative
+    }
+
+    var accessibilityDescription: String {
+        "VRF \(name), revision \(revision), \(workflowState.rawValue.lowercased())"
+    }
+}
+
+extension IPAMPrefixSnapshot {
+    var workflowState: IPAMWorkflowState {
+        if isConflicted { return .conflicting }
+        if isPending { return .pending }
+        return isPlanned ? .planned : .authoritative
+    }
+
+    /// The badges the row shows: reserved ranges, and any state other than current.
+    var badges: [IPAMWorkflowState] {
+        (hasReservedRanges ? [.reserved] : []) + (workflowState == .authoritative ? [] : [workflowState])
+    }
+
+    var accessibilityDescription: String {
+        let states = badges.map { $0.rawValue.lowercased() }
+        return (["Prefix \(cidr)", name, "\(Int(utilization * 100)) percent utilized", reservedSummary] + states)
+            .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

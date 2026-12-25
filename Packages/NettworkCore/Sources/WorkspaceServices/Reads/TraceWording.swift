@@ -21,7 +21,7 @@ struct TraceWording {
         case .endpoint(let portID): "Ends at \(port(portID))"
         case .incompletePassiveMapping(let portID): "Stops at \(port(portID)): the passive mapping is incomplete"
         case .cycle(let portID): "Stops at \(port(portID)): the path loops back on itself"
-        case .missingPort(let portID): "Stops: \(port(portID)) is not in the local mirror"
+        case .missingPort(let portID): "Stops: \(port(portID)) is not stored on this device"
         case .tombstonedResource(let resource): "Stops: \(resourceName(resource)) was deleted"
         case .segmentLimit: "Stops: the path is longer than the trace limit"
         }
@@ -33,7 +33,7 @@ struct TraceWording {
             "\(port(portID)) continues to \(count) possible ports, so the path is ambiguous."
         case .incompletePassiveMapping(let portID): "The passive mapping at \(port(portID)) is incomplete."
         case .cycle(let portID, let resource): "\(port(portID)) loops back through \(resourceName(resource))."
-        case .missingPort(let portID): "\(port(portID)) is not in the local mirror."
+        case .missingPort(let portID): "\(port(portID)) is not stored on this device."
         default: objectWarning(warning)
         }
     }

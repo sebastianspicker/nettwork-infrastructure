@@ -28,7 +28,10 @@ targetTemplates:
       - path: NettworkApp
         excludes:
           - Resources/Info.plist
+          - Resources/PrivacyInfo.xcprivacy
           - "*.entitlements"
+      - path: NettworkApp/Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     configFiles:
       Debug: Config/Debug.xcconfig
       Release: Config/Release.xcconfig
@@ -66,6 +69,9 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/Nettwork-iOS.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
+      configs:
+        Release Alpha Local:
+          CODE_SIGN_ENTITLEMENTS: Config/Nettwork-iOS-Alpha.entitlements
 
   NettworkMac:
     templates: [NettworkApp]
@@ -74,6 +80,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.nettwork.mac
         CODE_SIGN_ENTITLEMENTS: Config/Nettwork-macOS.entitlements
+      configs:
+        Release Alpha Local:
+          CODE_SIGN_ENTITLEMENTS: Config/Nettwork-macOS-Alpha.entitlements
 
 schemes:
   Nettwork:

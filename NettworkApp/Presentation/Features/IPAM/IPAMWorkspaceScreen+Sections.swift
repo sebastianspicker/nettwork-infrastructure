@@ -17,7 +17,7 @@ extension IPAMWorkspaceScreen {
                 }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("IPAM state legend: authoritative, reserved, planned, pending, and conflicting")
+            .accessibilityLabel("States: in use, reserved, planned, pending, and conflicting")
         } header: {
             Label("Record state", systemImage: "circle.lefthalf.filled")
         }
@@ -45,14 +45,12 @@ extension IPAMWorkspaceScreen {
     }
 
     @ViewBuilder var stagedWorkOrder: some View {
-        if let workOrderID = model.stagedWorkOrderID {
-            Section("Staged work order") {
-                LabeledContent("WorkOrder ObjectID", value: workOrderID.description)
-                    .accessibilityIdentifier("ipam.staged-work-order")
-                Label("Pending only. No authoritative IPAM data was changed.", systemImage: IPAMWorkflowState.pending.symbolName)
+        if model.stagedWorkOrderID != nil {
+            Section("Work order") {
+                Label("Added to Work Orders. Nothing is changed until it is completed.", systemImage: IPAMWorkflowState.pending.symbolName)
                     .foregroundStyle(IPAMWorkflowState.pending.tint)
                     .accessibilityStatus(
-                        "Work order \(workOrderID.description) is pending; no authoritative IPAM data changed.",
+                        "Work order added. Nothing is changed until it is completed.",
                         identifier: "ipam.staged-work-order-status"
                     )
             }
@@ -61,35 +59,39 @@ extension IPAMWorkspaceScreen {
 
     var vrfHierarchy: some View {
         Section {
+            // One list row per VRF and per prefix, so the list can load them lazily.
             ForEach(filteredVRFs) { vrf in
-                VStack(alignment: .leading, spacing: 6) {
-                    Button {
-                        model.selectVRF(vrf.id)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(vrf.name).font(.headline)
-                                Text("Revision \(vrf.revision) · \(prefixes(in: vrf).count) prefix(es)")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            IPAMWorkflowBadge(state: workflowState(vrf))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("VRF \(vrf.name), revision \(vrf.revision), authoritative")
-                    .accessibilityAddTraits(model.selectedVRFID == vrf.id ? .isSelected : [])
-                    ForEach(prefixes(in: vrf)) { prefix in
-                        prefixRow(prefix)
-                    }
+                let rows = prefixes(in: vrf)
+                vrfRow(vrf, prefixCount: rows.count)
+                ForEach(rows) { prefix in
+                    prefixRow(prefix).padding(.leading, NettworkSpacing.standard)
                 }
             }
         } header: {
             Label("VRF hierarchy", systemImage: "point.3.connected.trianglepath.dotted")
         } footer: {
-            Text("Select a VRF, then choose a prefix to inspect its addresses or prepare a layout change.")
+            NettworkFooter("Select a VRF, then a prefix to see its addresses or change it.")
         }
+    }
+
+    private func vrfRow(_ vrf: VRFSnapshot, prefixCount: Int) -> some View {
+        Button {
+            model.selectVRF(vrf.id)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(vrf.name).font(.headline)
+                    Text("\(prefixCount) \(prefixCount == 1 ? "prefix" : "prefixes")")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                IPAMWorkflowBadge(state: vrf.workflowState)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(vrf.accessibilityDescription)
+        .accessibilityAddTraits(model.selectedVRFID == vrf.id ? .isSelected : [])
     }
 
     private func prefixRow(_ prefix: IPAMPrefixSnapshot) -> some View {
@@ -99,12 +101,7 @@ extension IPAMWorkspaceScreen {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(prefix.cidr).font(.subheadline.weight(.semibold))
-                    if prefix.hasReservedRanges {
-                        IPAMWorkflowBadge(state: .reserved)
-                    }
-                    if prefix.isPlanned || prefix.isPending || prefix.isConflicted {
-                        IPAMWorkflowBadge(state: workflowState(prefix))
-                    }
+                    ForEach(prefix.badges, id: \.rawValue) { IPAMWorkflowBadge(state: $0) }
                     Spacer()
                     Text("\(Int(prefix.utilization * 100))%")
                         .monospacedDigit()
@@ -123,10 +120,7 @@ extension IPAMWorkspaceScreen {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("ipam.prefix.\(prefix.id.description)")
-        .accessibilityLabel(
-            "Prefix \(prefix.cidr), \(prefix.name), "
-                + "\(Int(prefix.utilization * 100)) percent utilized, \(prefix.reservedSummary)"
-        )
+        .accessibilityLabel(prefix.accessibilityDescription)
     }
 
     @ViewBuilder var addressAssignment: some View {
@@ -190,7 +184,7 @@ private struct PrefixLayoutEditorSection: View {
         } header: {
             Label("Prefix layout change", systemImage: "point.3.connected.trianglepath.dotted")
         } footer: {
-            Text("A staged request contains the complete desired layout for the selected VRF revision.")
+            NettworkFooter("Nothing changes until the work order is completed.")
         }
     }
 
@@ -201,7 +195,7 @@ private struct PrefixLayoutEditorSection: View {
             if model.prefixEditorID != nil {
                 PrefixLayoutFields(model: model, requestRemoval: requestRemoval)
             } else {
-                Text("Select an existing prefix to edit it, or start a new prefix. The staged request carries the complete desired VRF layout.")
+                Text("Select a prefix above to edit it, or start a new one.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -234,7 +228,7 @@ private struct PrefixLayoutContext: View {
     }
 
     private var summary: some View {
-        Text("Complete layout for \(vrf.name) at revision \(vrf.revision).")
+        Text("Prefixes in \(vrf.name)")
     }
 
     private var newPrefixButton: some View {
@@ -259,12 +253,13 @@ private struct PrefixLayoutFields: View {
                 .textInputAutocapitalization(.never)
             #endif
             .autocorrectionDisabled()
+        IPAMTicketAndStatus(model: model, missing: model.missingRequestDetail)
         HStack {
-            Button("Stage create or update") {
+            Button("Add change to work orders") {
                 Task { await model.stagePrefixLayout() }
             }
             .buttonStyle(.borderedProminent)
-            Button("Stage removal", role: .destructive) {
+            Button("Add removal to work orders", role: .destructive) {
                 if let prefix = model.selectedPrefix {
                     requestRemoval(prefix)
                 }
@@ -273,6 +268,6 @@ private struct PrefixLayoutFields: View {
             .disabled(model.selectedPrefix == nil)
             .accessibilityIdentifier("ipam.prefix-removal.initiate")
         }
-        .disabled(model.ticketID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .disabled(model.missingRequestDetail != nil)
     }
 }

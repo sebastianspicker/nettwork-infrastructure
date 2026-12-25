@@ -67,24 +67,45 @@ extension SwiftDataPersistenceStore {
         _ identity: LocalCloudRecordNameIdentity,
         in namespace: PersistenceNamespace, maximumEntries: Int
     ) throws {
+        try storeCloudRecordNameIdentities([identity], in: namespace, maximumEntries: maximumEntries)
+    }
+
+    /// Stores the identities of one fetch event in one transaction with one capacity count.
+    public func storeCloudRecordNameIdentities(
+        _ identities: [LocalCloudRecordNameIdentity],
+        in namespace: PersistenceNamespace, maximumEntries: Int
+    ) throws {
         try validateActiveLease(for: namespace)
         guard maximumEntries >= LocalCloudRecordNameIdentityIndexLimits.minimumCapacity else {
             throw PersistenceStoreError.cloudRecordNameIdentityCapacityExceeded(maximumEntries)
         }
-        try validateCloudRecordNameIdentity(identity, in: namespace)
+        var incoming: [String: LocalCloudRecordNameIdentity] = [:]
+        for identity in identities {
+            try validateCloudRecordNameIdentity(identity, in: namespace)
+            incoming[PersistenceNamespaceKey.storageKey(namespace: namespace, identity: "cloud-record-name-identity:\(identity.recordName)")] = identity
+        }
         try transaction {
             try validateActiveLease(for: namespace)
-            let storageKey = PersistenceNamespaceKey.storageKey(
-                namespace: namespace, identity: "cloud-record-name-identity:\(identity.recordName)")
-            let existing = try cloudRecordNameIdentityModel(matching: storageKey)
-            if existing == nil {
+            let existing = try cloudRecordNameIdentityModels(matching: incoming.keys)
+            let newCount = incoming.count - existing.count
+            if newCount > 0 {
                 // Only a new row can exceed capacity; re-storing at capacity stays allowed.
                 let count = try cloudRecordNameIdentityCount(namespaceKey: PersistenceNamespaceKey.value(for: namespace))
-                guard count < maximumEntries else { throw PersistenceStoreError.cloudRecordNameIdentityCapacityExceeded(maximumEntries) }
+                guard count <= maximumEntries - newCount else { throw PersistenceStoreError.cloudRecordNameIdentityCapacityExceeded(maximumEntries) }
             }
-            try persistCloudRecordNameIdentity(identity, existing: existing)
+            for (storageKey, identity) in incoming { try persistCloudRecordNameIdentity(identity, existing: existing[storageKey]) }
             try validateActiveLease(for: namespace)
         }
+    }
+
+    private func cloudRecordNameIdentityModels(matching storageKeys: some Sequence<String>) throws -> [String: LocalCloudRecordNameIdentityModel] {
+        var models: [String: LocalCloudRecordNameIdentityModel] = [:]
+        for keys in SwiftDataPredicateBatching.chunks(storageKeys) {
+            let found = try modelContext.fetch(
+                FetchDescriptor<LocalCloudRecordNameIdentityModel>(predicate: #Predicate { keys.contains($0.storageKey) }))
+            for model in found { models[model.storageKey] = model }
+        }
+        return models
     }
 
     func cloudRecordNameIdentityCount(namespaceKey: String) throws -> Int {

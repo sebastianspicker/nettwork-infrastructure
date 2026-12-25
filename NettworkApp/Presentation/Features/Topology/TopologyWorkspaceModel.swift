@@ -12,10 +12,16 @@ final class TopologyWorkspaceModel {
     private let drafts: any TopologyWorkOrderDrafting
     private let account: AccountContext
     private var loadGeneration: UInt64 = 0
+    /// Counts discarded previews, so a slow one cannot come back after an edit.
+    private var proposalGeneration: UInt64 = 0
     private(set) var state: InventoryPresentationState = .loading
     private(set) var hierarchy: [TopologyHierarchyNode] = []
     private(set) var hierarchyIndex = TopologyHierarchyIndex()
     private(set) var racks: [RackElevationSnapshot] = []
+    /// Every port and cable once, in label order. Built with the racks because sorting them per access is slow.
+    private(set) var ports: [TopologyPortSnapshot] = []
+    private(set) var cables: [TopologyCableSnapshot] = []
+    private(set) var portsByID: [ObjectID: TopologyPortSnapshot] = [:]
     var selectedFace = "front"
     var portFilter = ""
     var availabilityFilter: TopologyPortAvailabilityFilter = .all
@@ -26,6 +32,10 @@ final class TopologyWorkspaceModel {
     private(set) var selectedCableID: ObjectID?
     private(set) var focusedObject: InventorySearchResult?
     var proposedAction: TopologyDraftAction?
+    /// What the editors hold. Kept here so that rotating the device or going back does not lose it.
+    var changeInput = TopologyChangeInput() { didSet { if changeInput != oldValue { discardProposal() } } }
+    var hierarchyInput = HierarchyChangeInput() { didSet { if hierarchyInput != oldValue { discardProposal() } } }
+    var requestInput = TopologyRequestInput()
     private(set) var draftValidationMessage: String?
     private(set) var stagedWorkOrderID: ObjectID?
     private(set) var isStaging = false
@@ -51,37 +61,62 @@ final class TopologyWorkspaceModel {
             let loadedHierarchyIndex = TopologyHierarchyIndex(nodes: loadedHierarchy)
             self.hierarchy = loadedHierarchy
             self.hierarchyIndex = loadedHierarchyIndex
-            self.racks = loadedRacks
+            adopt(loadedRacks)
+            updateDrafts()
             state = loadedRacks.isEmpty ? .empty : .ready
             return true
         } catch {
             guard generation == loadGeneration, !Task.isCancelled else { return false }
-            state = .offline("Rack and port data is unavailable in the local mirror.")
+            state = .offline("Racks and ports could not be loaded. Sync and try again.")
             return true
         }
     }
 
+    private func adopt(_ loadedRacks: [RackElevationSnapshot]) {
+        racks = loadedRacks.map(Self.withSortedPorts)
+        portsByID = Dictionary(racks.flatMap(\.ports).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        ports = Self.sorted(Array(portsByID.values))
+        cables = Dictionary(ports.compactMap(\.cable).map { ($0.id, $0) }, uniquingKeysWith: { $1 }).values
+            .sorted { $0.assetCode < $1.assetCode }
+    }
+
+    /// Brings half-entered changes in line with newly loaded data, so none of them undoes what changed elsewhere.
+    private func updateDrafts() {
+        let hadProposal = proposedAction != nil
+        selectedPortIDs.formIntersection(portsByID.keys)
+        if let selectedCableID, !cables.contains(where: { $0.id == selectedCableID }) { self.selectedCableID = nil }
+        let wasDeleted = !rebaseHierarchyInput()
+        if wasDeleted {
+            invalidateDraft("The location or rack you were editing was deleted. Choose another one.")
+        } else if hadProposal {
+            invalidateDraft("The data was loaded again. Preview the change once more.")
+        }
+    }
+
     func ports(in rack: RackElevationSnapshot) -> [TopologyPortSnapshot] {
-        rack.ports.filter(matches).sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        rack.ports.filter(matches)
     }
 
     func toggleSelection(for port: TopologyPortSnapshot) {
         if selectedPortIDs.contains(port.id) { selectedPortIDs.remove(port.id) } else { selectedPortIDs.insert(port.id) }
-        proposedAction = nil
-        draftValidationMessage = nil
+        discardProposal()
     }
 
     func selectCable(_ cableID: ObjectID?) {
+        guard cableID != selectedCableID else { return }
         selectedCableID = cableID
-        proposedAction = nil
-        draftValidationMessage = nil
+        discardProposal()
     }
 
+    /// Follows the object chosen elsewhere. Returning to the same object keeps the ports selected so far.
     func focus(on object: InventorySearchResult?) {
+        guard object?.id != focusedObject?.id else { return }
         focusedObject = object
         selectedPortIDs = []
         selectedCableID = nil
+        discardProposal()
         guard let object else { return }
+        if !visibleRacks.contains(where: { $0.faceName == selectedFace }), let face = visibleRacks.first?.faceName { selectedFace = face }
         if object.kind == .port, ports.contains(where: { $0.id == object.id }) {
             selectedPortIDs = [object.id]
         } else if object.kind == .cable, cables.contains(where: { $0.id == object.id }) {
@@ -91,24 +126,24 @@ final class TopologyWorkspaceModel {
 
     func prepareConnect(assetCode: String, kind: CableKind, color: String, lengthMeters: Double?) {
         guard selectedPorts.count == 2 else {
-            invalidateDraft("Select exactly two ports to construct a connection.")
+            invalidateDraft("Select exactly two ports to connect.")
             return
         }
         let endpoints = selectedPorts.sorted { $0.id < $1.id }
         guard endpoints[0].medium == endpoints[1].medium else {
-            invalidateDraft("The selected ports use different media, so a typed cable command cannot be created.")
+            invalidateDraft("These ports use different media, so one cable cannot connect them.")
             return
         }
         guard Self.isCompatible(kind: kind, medium: endpoints[0].medium, connectorA: endpoints[0].connector, connectorB: endpoints[1].connector) else {
-            invalidateDraft("The selected cable kind or connectors are not valid for the selected port media.")
+            invalidateDraft("This kind of cable does not fit the selected ports.")
             return
         }
         guard !AssetCode(assetCode).isEmpty else {
-            invalidateDraft("Enter a cable asset code before preparing the draft.")
+            invalidateDraft("Enter the asset code of the cable.")
             return
         }
         guard lengthMeters.map({ $0 > 0 && $0.isFinite }) ?? true else {
-            invalidateDraft("Cable length must be a positive number when supplied.")
+            invalidateDraft("Enter the cable length as a positive number, or leave it empty.")
             return
         }
         let cable = Cable(
@@ -123,148 +158,99 @@ final class TopologyWorkspaceModel {
             color: color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : color,
             lengthMeters: lengthMeters
         )
-        proposedAction = .connect(ConnectTopologyCommand(cable: cable))
-        draftValidationMessage = nil
+        propose(.connect(ConnectTopologyCommand(cable: cable)))
     }
 
     func prepareDisconnect() {
         guard let cableID = selectedCableID, cables.contains(where: { $0.id == cableID }) else {
-            invalidateDraft("Select a mirrored cable to construct a disconnect command.")
+            invalidateDraft("Select the cable to disconnect.")
             return
         }
-        proposedAction = .disconnect(DisconnectTopologyCommand(cableID: cableID, deletedAt: .now))
-        draftValidationMessage = nil
+        propose(.disconnect(DisconnectTopologyCommand(cableID: cableID, deletedAt: .now)))
     }
 
     func prepareMove() {
-        guard let cableID = selectedCableID, cables.contains(where: { $0.id == cableID }) else {
-            invalidateDraft("Select a mirrored cable to construct a move command.")
+        guard let cable = cables.first(where: { $0.id == selectedCableID }) else {
+            invalidateDraft("Select the cable to move.")
             return
         }
         guard selectedPorts.count == 2 else {
-            invalidateDraft("Select exactly two destination ports to construct a move command.")
+            invalidateDraft("Select exactly two ports as the new ends of the cable.")
             return
         }
-        let endpoints = selectedPorts.sorted { $0.id < $1.id }
-        guard endpoints[0].medium == endpoints[1].medium else {
-            invalidateDraft("The selected destination ports use different media.")
+        guard let endpoints = Self.endpoints(selectedPorts, matching: cable) else {
+            invalidateDraft("Cable \(cable.assetCode.value) does not fit these two ports. Check medium and connectors.")
             return
         }
-        proposedAction = .move(
-            MoveTopologyCommand(
-                cableID: cableID,
-                endpointA: endpoints[0].id,
-                connectorA: endpoints[0].connector,
-                endpointB: endpoints[1].id,
-                connectorB: endpoints[1].connector
-            ))
-        draftValidationMessage = nil
+        propose(
+            .move(
+                MoveTopologyCommand(
+                    cableID: cable.id,
+                    endpointA: endpoints[0].id,
+                    connectorA: endpoints[0].connector,
+                    endpointB: endpoints[1].id,
+                    connectorB: endpoints[1].connector
+                )))
     }
 
     func prepareRemoveDevice(deviceID: ObjectID?) async {
         guard let deviceID, hierarchyDevices.contains(where: { $0.id == deviceID }) else {
-            invalidateDraft("Select a mirrored device to construct a removal command.")
+            invalidateDraft("Select the device to remove.")
             return
         }
         guard deviceIsDisconnected(deviceID) else {
-            invalidateDraft("Disconnect every mirrored cable from this device before preparing its removal.")
+            invalidateDraft("Disconnect every cable from this device first.")
             return
         }
-        guard let snapshot = await matchingDecommissionSnapshot(for: deviceID) else { return }
-        proposedAction = .deviceDecommission(decommissionPlan(for: snapshot, deviceID: deviceID))
-        draftValidationMessage = nil
+        discardProposal()
+        let generation = proposalGeneration
+        let snapshot = try? await browser.deviceDecommissionSnapshot(for: deviceID, in: account.namespace)
+        guard generation == proposalGeneration else { return }
+        guard let snapshot else {
+            invalidateDraft("What depends on this device could not be loaded. Sync and try again.")
+            return
+        }
+        guard snapshot.device.id == deviceID else {
+            invalidateDraft("The device changed in the meantime. Select it again.")
+            return
+        }
+        propose(.deviceDecommission(decommissionPlan(for: snapshot, deviceID: deviceID)))
     }
 
     func prepareMarkPortUnavailable(portID: ObjectID?, isUnavailable: Bool) {
         guard let portID, ports.contains(where: { $0.id == portID }) else {
-            invalidateDraft("Select a mirrored port to construct an availability command.")
+            invalidateDraft("Select a port.")
             return
         }
-        proposedAction = .markUnavailable(MarkPortUnavailableTopologyCommand(portID: portID, isUnavailable: isUnavailable))
-        draftValidationMessage = nil
+        propose(.markUnavailable(MarkPortUnavailableTopologyCommand(portID: portID, isUnavailable: isUnavailable)))
     }
 
-    func prepareHierarchyLocation(
-        existingID: ObjectID?,
-        name: String,
-        kind: LocationKind,
-        parentID: ObjectID?,
-        remove: Bool
-    ) {
-        guard remove || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            invalidateDraft("A location name is required.")
-            return
-        }
-        if remove {
-            guard let location = hierarchy.first(where: { $0.id == existingID })?.location else {
-                invalidateDraft("Select a mirrored location to remove.")
-                return
-            }
-            proposedAction = .hierarchy(.removeLocation(location))
-        } else {
-            let id = existingID ?? ObjectID()
-            let location = Location(id: id, name: name, kind: kind, parentID: parentID)
-            proposedAction = .hierarchy(.upsertLocation(location))
-        }
-        draftValidationMessage = nil
-    }
-
-    func prepareHierarchyRack(
-        existingID: ObjectID?,
-        assetCode: String,
-        locationID: ObjectID?,
-        heightRU: Int,
-        remove: Bool
-    ) {
-        if remove {
-            guard let rack = hierarchy.first(where: { $0.id == existingID })?.rack else {
-                invalidateDraft("Select a mirrored rack to remove.")
-                return
-            }
-            proposedAction = .hierarchy(.removeRack(rack))
-            draftValidationMessage = nil
-            return
-        }
-        guard let locationID else {
-            invalidateDraft("Select a room for the rack.")
-            return
-        }
-        guard !AssetCode(assetCode).isEmpty, heightRU > 0 else {
-            invalidateDraft("A rack asset code and positive RU height are required.")
-            return
-        }
-        proposedAction = .hierarchy(
-            .upsertRack(
-                Rack(
-                    id: existingID ?? ObjectID(),
-                    assetCode: AssetCode(assetCode),
-                    locationID: locationID,
-                    heightRU: heightRU
-                )))
-        draftValidationMessage = nil
-    }
-
-    func stage(title: String, ticket: String, notes: String) async {
+    func stage() async {
         guard !isStaging else { return }
+        let input = requestInput
         guard let action = proposedAction else {
-            stagingFeedback = .unavailable("Prepare a typed command before staging a work-order draft.")
+            stagingFeedback = .unavailable("Preview the change first.")
             return
         }
         guard let keys = resourceKeys(for: action) else {
-            stagingFeedback = .unavailable(draftValidationMessage ?? "The proposed change has no complete resource set.")
+            stagingFeedback = .unavailable(draftValidationMessage ?? "The change is incomplete. Preview it again.")
             return
         }
         isStaging = true
         defer { isStaging = false }
         do {
-            let request = TopologyWorkOrderRequest(title: title, ticket: ticket, notes: notes, action: action, resourceKeys: keys)
+            let request = TopologyWorkOrderRequest(
+                title: input.title, ticket: input.ticket, notes: input.notes, action: action, resourceKeys: keys)
             let workOrderID = try await drafts.stage(request, in: account.namespace)
             stagedWorkOrderID = workOrderID
+            changeInput = TopologyChangeInput()
+            hierarchyInput = HierarchyChangeInput()
+            requestInput = TopologyRequestInput()
             proposedAction = nil
-            stagingFeedback = .pending("Staged in work order \(workOrderID.description). No authoritative topology was changed.")
+            stagingFeedback = .pending("Added to Work Orders as “\(input.title)”. Nothing is changed until the work order is completed.")
         } catch {
             stagingFeedback = StagingFailurePresentation.state(
-                for: error, conflictMessage: "The draft could not reserve its proposed resource set.")
+                for: error, conflictMessage: "Another work order already uses one of these objects.")
         }
     }
 
@@ -292,7 +278,21 @@ final class TopologyWorkspaceModel {
         stateFilter == .all || port.state.rawValue == stateFilter.rawValue
     }
 
-    private func invalidateDraft(_ message: String) {
+    /// Forgets a previewed change, so an edit or another screen can never stage an outdated one.
+    func discardProposal() {
+        proposalGeneration &+= 1
+        proposedAction = nil
+        draftValidationMessage = nil
+        stagingFeedback = nil
+    }
+
+    func propose(_ action: TopologyDraftAction) {
+        proposedAction = action
+        draftValidationMessage = nil
+        stagingFeedback = nil
+    }
+
+    func invalidateDraft(_ message: String) {
         proposedAction = nil
         draftValidationMessage = message
     }
@@ -311,12 +311,12 @@ final class TopologyWorkspaceModel {
             return Set([.object(command.cableID)] + endpoints.map(ResourceKey.object))
         case let .move(command): return [.object(command.cableID), .object(command.endpointA), .object(command.endpointB)]
         case .remove:
-            invalidateDraft("Device removal requires a complete decommission snapshot.")
+            invalidateDraft("Preview the removal again.")
             return nil
         case let .deviceDecommission(decommission): return decommission.resourceKeys
         case let .markUnavailable(command):
             guard let port = ports.first(where: { $0.id == command.portID }) else {
-                invalidateDraft("The selected port is no longer present in the local mirror.")
+                invalidateDraft("The selected port no longer exists. Select another one.")
                 return nil
             }
             return portResourceKeys(port)
@@ -327,20 +327,6 @@ final class TopologyWorkspaceModel {
     private func deviceIsDisconnected(_ deviceID: ObjectID) -> Bool {
         let devicePortIDs = Set(ports.lazy.filter { $0.deviceID == deviceID }.map(\.id))
         return !cables.contains { devicePortIDs.contains($0.endpointA) || devicePortIDs.contains($0.endpointB) }
-    }
-
-    private func matchingDecommissionSnapshot(for deviceID: ObjectID) async -> DeviceDecommissionSnapshot? {
-        do {
-            let snapshot = try await browser.deviceDecommissionSnapshot(for: deviceID, in: account.namespace)
-            guard snapshot.device.id == deviceID else {
-                invalidateDraft("The selected device no longer matches the local mirror.")
-                return nil
-            }
-            return snapshot
-        } catch {
-            invalidateDraft("The device dependencies are unavailable in the local mirror.")
-            return nil
-        }
     }
 
     private func decommissionPlan(for snapshot: DeviceDecommissionSnapshot, deviceID: ObjectID) -> PlannedDeviceDecommission {

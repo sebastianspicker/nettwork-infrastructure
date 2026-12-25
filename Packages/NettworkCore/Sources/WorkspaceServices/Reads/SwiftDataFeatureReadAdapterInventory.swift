@@ -97,7 +97,7 @@ extension SwiftDataFeatureReadAdapter {
 
     private func pendingSummary(for result: InventorySearchResult) -> String? {
         guard result.isPending else { return nil }
-        return "Planned or reserved work is present in the local mirror."
+        return "Work is planned or reserved for this object."
     }
 
     public func hierarchy(in namespace: PersistenceNamespace) async throws -> [TopologyHierarchyNode] {
@@ -304,7 +304,7 @@ extension SwiftDataFeatureReadAdapter {
 
     private func reservationOwner(for port: NetworkModel.Port, indexes: TopologyBrowseIndexes) -> String? {
         guard indexes.reservedPortIDs.contains(port.id) else { return nil }
-        return "Unavailable: reservation owner is not present in the local mirror."
+        return "Unavailable: the reservation belongs to a work order that is not on this device."
     }
 
     private func rackEntries(key: TopologyBrowseIndexes.RackFaceKey, indexes: TopologyBrowseIndexes) -> [RackElevationEntrySnapshot] {

@@ -18,7 +18,7 @@ struct NettworkPageHeader: View {
                 .font(.title2.weight(.medium))
                 .foregroundStyle(Color.nettworkAccent)
                 .frame(width: 44, height: 44)
-                .background(Color.nettworkAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                .background(Color.nettworkAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: NettworkRadius.panel))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: NettworkSpacing.small) {
                 Text(title)
@@ -49,9 +49,9 @@ struct NettworkDetailSection<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(NettworkSpacing.large)
-        .background(.background, in: RoundedRectangle(cornerRadius: 14))
+        .background(.background, in: RoundedRectangle(cornerRadius: NettworkRadius.panel))
         .overlay {
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: NettworkRadius.panel)
                 .strokeBorder(.quaternary, lineWidth: 1)
         }
     }

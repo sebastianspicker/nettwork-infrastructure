@@ -35,6 +35,8 @@ final class OperationsReadViewModel {
     private(set) var syncHealth: SyncHealthPresentation?
     private(set) var access: WorkspaceAccessPresentation?
     private(set) var exportLocation: URL?
+    private(set) var isExporting = false
+    private(set) var isAuditTruncated = false
     private(set) var reportsPhase: OperationsLoadPhase = .idle
     private(set) var auditPhase: OperationsLoadPhase = .idle
     private(set) var syncHealthErrorMessage: String?
@@ -103,9 +105,10 @@ final class OperationsReadViewModel {
 
     private func loadAuditEvents(generation: Int) async {
         do {
-            let events = try await service.auditEvents(matching: auditQuery)
+            let result = try await service.auditEvents(matching: auditQuery)
             guard generation == auditGeneration else { return }
-            auditEvents = events
+            auditEvents = result.events
+            isAuditTruncated = result.isTruncated
             auditPhase = auditEvents.isEmpty ? .empty : .loaded
         } catch is CancellationError {
             guard generation == auditGeneration else { return }
@@ -134,6 +137,9 @@ final class OperationsReadViewModel {
             exportErrorMessage = "A current authorized export context is required."
             return
         }
+        guard !isExporting else { return }
+        isExporting = true
+        defer { isExporting = false }
         do {
             exportLocation = try await service.exportImmutableAudit(authorization: authorization)
             exportErrorMessage = nil
@@ -190,6 +196,8 @@ struct OperationsScreen: View {
                 access: model.access,
                 workspaceAccessErrorMessage: model.workspaceAccessErrorMessage,
                 exportLocation: model.exportLocation,
+                isExporting: model.isExporting,
+                isAuditTruncated: model.isAuditTruncated,
                 canExportAudit: canExportAudit,
                 exportUnavailableReason: exportUnavailableReason,
                 selectedAudit: $selectedAudit,
@@ -203,6 +211,7 @@ struct OperationsScreen: View {
         .accessibilityIdentifier("operations.\(mode.rawValue)")
         .modifier(AuditSearchModifier(mode: mode, query: Bindable(model).auditQuery))
         .task(id: mode) { await model.refresh(mode) }
+        .refreshesWithWorkspace { await model.refresh(mode) }
         .task(id: mode == .audit ? model.auditQuery : "") {
             guard mode == .audit else { return }
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -212,17 +221,7 @@ struct OperationsScreen: View {
         .refreshable { await model.refresh(mode) }
         .sheet(item: $selectedAudit) { AuditEventDetailScreen(presentation: $0) }
         .sheet(item: $selectedReport) { OperationsReportDetailScreen(report: $0) }
-        .alert(
-            "Audit export unavailable",
-            isPresented: Binding(
-                get: { model.exportErrorMessage != nil },
-                set: { if !$0 { model.dismissExportError() } }
-            )
-        ) {
-            Button("OK", role: .cancel) { model.dismissExportError() }
-        } message: {
-            Text(model.exportErrorMessage ?? "")
-        }
+        .errorAlert("Audit export unavailable", message: model.exportErrorMessage) { model.dismissExportError() }
     }
 
     private func exportAudit() {

@@ -15,6 +15,16 @@ enum InventoryPresentationState: Equatable {
     case quarantined(String)
     case permissionDenied(String)
     case unavailable(String)
+
+    /// The text to show, for the states that carry one.
+    var message: String? {
+        switch self {
+        case .loading, .ready, .empty: nil
+        case .offline(let message), .pending(let message), .conflict(let message),
+            .quarantined(let message), .permissionDenied(let message), .unavailable(let message):
+            message
+        }
+    }
 }
 
 @MainActor
@@ -26,7 +36,10 @@ final class InventoryExploreModel {
     private var selectionGeneration: UInt64 = 0
     private var historyGeneration: UInt64 = 0
     let account: AccountContext
+    /// The state of the search. Opening an object never changes it.
     private(set) var state: InventoryPresentationState = .loading
+    /// The state of the opened object. A search never changes it.
+    private(set) var selectionState: InventoryPresentationState = .empty
     var query = InventorySearchQuery()
     private(set) var results: [InventorySearchResult] = []
     private(set) var siteOptions: [InventorySiteOption] = []
@@ -67,12 +80,14 @@ final class InventoryExploreModel {
         }
     }
 
-    func search() async {
+    func search(keepingResults: Bool = false) async {
         let scope = InventoryAccountScope(account: account)
         searchGeneration &+= 1
         let generation = searchGeneration
-        state = .loading
-        results = []
+        if !keepingResults {
+            state = .loading
+            results = []
+        }
         do {
             var bounded = query
             bounded.maximumResults = min(max(query.maximumResults, 1), 50)
@@ -86,8 +101,32 @@ final class InventoryExploreModel {
             state = .empty
         } catch {
             guard isCurrentSearch(generation, scope: scope) else { return }
-            state = .offline("Search uses the local mirror only. \(error.localizedDescription)")
+            state = .offline("The search failed. \(error.localizedDescription)")
         }
+    }
+
+    /// More objects may match than a search returns.
+    var hasReachedResultLimit: Bool { results.count >= min(max(query.maximumResults, 1), 50) }
+
+    /// Loads the results and the open object again without clearing them first.
+    func refresh() async {
+        await search(keepingResults: true)
+        await refreshSelection()
+        await loadHistory()
+    }
+
+    private func refreshSelection() async {
+        guard let id = selectedDetails?.result.id else { return }
+        let generation = selectionGeneration
+        // After a failed read the object stays as it was; a successful read without a result means it was deleted.
+        guard let details = try? await queryService.details(for: id, in: account.namespace) as InventoryObjectDetails?? else { return }
+        guard isCurrentSelection(generation, scope: InventoryAccountScope(account: account)) else { return }
+        if let details { applySelection(details) } else { showDeletedSelection() }
+    }
+
+    private func showDeletedSelection() {
+        selectedDetails = nil
+        selectionState = .unavailable("This object was deleted, or it belongs to another workspace.")
     }
 
     func select(_ id: ObjectID) async {
@@ -95,12 +134,11 @@ final class InventoryExploreModel {
         let generation = selectionGeneration
         let scope = InventoryAccountScope(account: account)
         selectedDetails = nil
-        state = .loading
+        selectionState = .loading
         do {
             guard let details = try await queryService.details(for: id, in: account.namespace) else {
                 guard isCurrentSelection(generation, scope: scope) else { return }
-                selectedDetails = nil
-                state = .unavailable("This object is missing, tombstoned, outside this workspace, or unavailable to this account.")
+                showDeletedSelection()
                 return
             }
             guard isCurrentSelection(generation, scope: scope) else { return }
@@ -115,7 +153,7 @@ final class InventoryExploreModel {
             await refreshHistoryResults(in: scope, generation: currentHistoryGeneration)
         } catch {
             guard isCurrentSelection(generation, scope: scope) else { return }
-            state = .offline("The object could not be loaded from this account's local mirror.")
+            selectionState = .offline("The object could not be loaded. Sync and try again.")
         }
     }
 
@@ -151,11 +189,11 @@ final class InventoryExploreModel {
     private func applySelection(_ details: InventoryObjectDetails) {
         selectedDetails = details
         if details.result.isConflicted {
-            state = .conflict("This object has a reconciliation conflict.")
+            selectionState = .conflict("This object has a conflict. Resolve it in Reconciliation.")
         } else if details.result.isPending {
-            state = .pending("This object includes pending work-order changes.")
+            selectionState = .pending("Work is planned on this object.")
         } else {
-            state = .ready
+            selectionState = .ready
         }
     }
 

@@ -10,15 +10,16 @@ struct OperationsReportDetailScreen: View {
     let report: OperationsReport
 
     var body: some View {
-        List {
-            Section("Report") {
-                LabeledContent("Title", value: report.title)
-                LabeledContent("Generated", value: report.generatedAt.formatted())
-                LabeledContent("Status", value: report.isFinal ? "Final" : "Draft")
+        DetailSheet(title: "Report detail") {
+            List {
+                Section("Report") {
+                    LabeledContent("Title", value: report.title)
+                    LabeledContent("Generated", value: report.generatedAt.formatted())
+                    LabeledContent("Status", value: report.isFinal ? "Final" : "Draft")
+                }
+                Section("Summary") { Text(report.summary) }
             }
-            Section("Summary") { Text(report.summary) }
         }
-        .navigationTitle("Report detail")
         .accessibilityIdentifier("operations.report-detail")
     }
 }
@@ -27,17 +28,38 @@ struct AuditEventDetailScreen: View {
     let presentation: AuditEventPresentation
 
     var body: some View {
-        List {
-            AuditPayloadClaimsSection(event: presentation.event)
-            AuditServerMetadataSection(event: presentation.event)
-            AuditPolicySection(event: presentation.event)
-            AuditChangesSection(event: presentation.event)
+        DetailSheet(title: "Audit detail") {
+            List {
+                AuditPayloadClaimsSection(event: presentation.event)
+                AuditServerMetadataSection(event: presentation.event)
+                AuditPolicySection(event: presentation.event)
+                AuditChangesSection(event: presentation.event)
+            }
         }
-        .navigationTitle("Audit detail")
     }
 
     static func opaqueSummary(_ data: Data?) -> String {
         data.map { "Present, \($0.count) bytes" } ?? "Not recorded"
+    }
+}
+
+/// A sheet needs its own Done button: the Mac has no swipe to dismiss.
+private struct DetailSheet<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle(title)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
+        }
+        #if os(macOS)
+            .frame(minWidth: 460, minHeight: 480)
+        #endif
     }
 }
 

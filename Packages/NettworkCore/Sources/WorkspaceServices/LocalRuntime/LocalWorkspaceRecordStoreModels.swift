@@ -125,10 +125,11 @@ public struct LocalWorkspaceRecordSnapshot: Codable, Equatable, Sendable {
     /// Ordered by record name, including tombstones.
     public let records: [LocalStoredRecord]
 
-    init(incarnation: UUID, revision: UInt64, records: [LocalStoredRecord]) {
+    init(incarnation: UUID, revision: UInt64, recordsByName: [String: LocalStoredRecord]) {
         self.formatVersion = Self.currentFormatVersion
         self.incarnation = incarnation
         self.revision = revision
-        self.records = records.sorted { $0.recordName < $1.recordName }
+        // A record name is a hash: sort by the names already at hand instead of computing them per comparison.
+        self.records = recordsByName.sorted { $0.key < $1.key }.map(\.value)
     }
 }

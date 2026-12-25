@@ -52,9 +52,15 @@ enum ArchiveOperationalReferencePolicy {
         auditIDs: Set<ObjectID>,
         provenance: ArchiveSourceProvenance
     ) -> Bool {
-        markers.allSatisfy { marker in
-            hasSourceMatching(marker, provenance: provenance)
-                && hasCompleteAuditReferences(marker, audits: audits, auditIDs: auditIDs)
+        guard !markers.isEmpty else { return true }
+        var auditIDsByKey: [ResourceKey: Set<ObjectID>] = [:]
+        for audit in audits {
+            for key in auditHistoricalResourceKeys(audit) { auditIDsByKey[key, default: []].insert(audit.id) }
+        }
+        return markers.allSatisfy { marker in
+            let markerAuditIDs = Set(marker.auditEventIDs)
+            return hasSourceMatching(marker, provenance: provenance) && markerAuditIDs.isSubset(of: auditIDs)
+                && markerAuditIDs == auditIDsByKey[marker.resourceKey, default: []]
         }
     }
 
@@ -67,17 +73,5 @@ enum ArchiveOperationalReferencePolicy {
             && marker.sourceContainerIdentifier == provenance.containerIdentifier
             && marker.sourceZoneName == provenance.zoneName
             && marker.sourceZoneOwnerRecordName == provenance.zoneOwnerRecordName
-    }
-
-    private static func hasCompleteAuditReferences(
-        _ marker: WorkspaceImportedHistoricalReference,
-        audits: [AuditEvent],
-        auditIDs: Set<ObjectID>
-    ) -> Bool {
-        let markerAuditIDs = Set(marker.auditEventIDs)
-        let referencingAuditIDs = Set(audits.lazy.filter { auditHistoricalResourceKeys($0).contains(marker.resourceKey) }.map(\.id))
-        return markerAuditIDs.isSubset(of: auditIDs)
-            && markerAuditIDs == referencingAuditIDs
-            && audits.lazy.filter { markerAuditIDs.contains($0.id) }.allSatisfy { auditHistoricalResourceKeys($0).contains(marker.resourceKey) }
     }
 }

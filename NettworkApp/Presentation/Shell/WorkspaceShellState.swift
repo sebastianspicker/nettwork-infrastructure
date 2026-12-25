@@ -8,6 +8,8 @@ import SwiftUI
 protocol AppDestinationProviding: AnyObject {
     func destination(for section: AppSection) -> AnyView
     func destination(for objectID: ObjectID) -> AnyView
+    func trace(from portID: ObjectID) -> AnyView
+    func rack(containing objectID: ObjectID) -> AnyView
     func workbench(router: AppRouter) -> AnyView
 }
 
@@ -42,11 +44,11 @@ final class WorkspaceShellState {
         var detail: String {
             switch self {
             case .loading:
-                "Loading the local workspace mirror."
+                "Loading the workspace on this device."
             case .syncing:
-                "Pending changes are being checked with the workspace."
+                "Changes are being exchanged with the workspace."
             case .ready:
-                "The local workspace mirror is current."
+                "This device has the latest data."
             case .attention(let reason):
                 reason
             case .offline(let reason):
@@ -56,13 +58,20 @@ final class WorkspaceShellState {
     }
 
     var syncStatus: SyncStatus
+    /// Changes whenever the data on this device changed, so open screens can load it again.
+    private(set) var dataRevision = 0
     let features: any AppDestinationProviding
+    /// True after a failed startup, when a foreground sync starts the workspace again.
+    let offersStartupRetry: Bool
     @ObservationIgnored var onSynchronizeRequest: (@MainActor () async -> Void)?
 
-    init(syncStatus: SyncStatus, features: any AppDestinationProviding) {
+    init(syncStatus: SyncStatus, features: any AppDestinationProviding, offersStartupRetry: Bool = false) {
         self.syncStatus = syncStatus
         self.features = features
+        self.offersStartupRetry = offersStartupRetry
     }
+
+    func workspaceDataChanged() { dataRevision += 1 }
 
     func synchronizeForeground() async {
         await onSynchronizeRequest?()

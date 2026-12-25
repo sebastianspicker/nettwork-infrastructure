@@ -11,7 +11,13 @@ import WorkspaceServices
 @MainActor
 protocol ProductionRuntimeOrganizationInputProviding: AnyObject {
     init()
+    /// False for a provider that never uses the CloudKit backend, so no iCloud account is followed.
+    static var usesCloudAccount: Bool { get }
     func makeOrganizationInput() throws -> ProductionRuntimeAssembly.OrganizationInput
+}
+
+extension ProductionRuntimeOrganizationInputProviding {
+    static var usesCloudAccount: Bool { true }
 }
 
 enum ProductionAppLaunchError: LocalizedError {
@@ -92,12 +98,22 @@ final class ProductionAppLaunchController {
     /// Minimum spacing between automatic foreground syncs on scene activation.
     static let foregroundSyncInterval: TimeInterval = 30
 
+    typealias ProviderLoader = @MainActor () throws -> (any ProductionRuntimeOrganizationInputProviding)?
+    /// Builds the runtime from the organization input; `owner` is retained for as long as it runs.
+    typealias RuntimeFactory =
+        @MainActor (
+            ProductionRuntimeAssembly.OrganizationInput, ProductionRuntimeAssembly.OrganizationInput.PlatformCapabilities
+        ) async throws -> (composition: AppRuntimeComposition, owner: AnyObject?)
+
     private(set) var dependencies: AppDependencies
     private(set) var router: AppRouter
     private let explicitComposition: AppRuntimeComposition?
     private let accountChanges: ProductionCloudAccountChangeObserver
-    private var assembly: ProductionRuntimeAssembly?
+    private let loadProvider: ProviderLoader
+    private let makeRuntime: RuntimeFactory
+    private var runtimeOwner: AnyObject?
     private var hasStarted = false
+    private var hasFailedStart = false
     /// A link that arrives while the runtime is still being assembled waits here, so the
     /// placeholder shell (which may consume links) never sees it; delivered once the real router exists.
     private var isAwaitingRuntime = true
@@ -111,9 +127,19 @@ final class ProductionAppLaunchController {
     private var isAccountChangeQueued = false
     private var lastForegroundSync: Date?
 
-    init(composition: AppRuntimeComposition? = nil, accountChanges: ProductionCloudAccountChangeObserver = ProductionCloudAccountChangeObserver()) {
+    init(
+        composition: AppRuntimeComposition? = nil,
+        accountChanges: ProductionCloudAccountChangeObserver = ProductionCloudAccountChangeObserver(),
+        loadProvider: @escaping ProviderLoader = { try ProductionAppLaunchConfiguration.provider() },
+        makeRuntime: @escaping RuntimeFactory = { input, capabilities in
+            let production = try await ProductionRuntimeAssembly.make(organization: input, systemPlatformCapabilities: capabilities)
+            return (production.composition, production)
+        }
+    ) {
         explicitComposition = composition
         self.accountChanges = accountChanges
+        self.loadProvider = loadProvider
+        self.makeRuntime = makeRuntime
         let initial = composition ?? .unconfigured
         dependencies = initial.dependencies
         router = initial.router
@@ -166,41 +192,53 @@ final class ProductionAppLaunchController {
     private func performStart(_ systemPlatformCapabilities: ProductionRuntimeAssembly.OrganizationInput.PlatformCapabilities) async {
         guard !hasStarted else { return }
         hasStarted = true
+        hasFailedStart = false
         isAwaitingRuntime = true
         platformCapabilities = systemPlatformCapabilities
         do {
-            if explicitComposition == nil,
-                let provider = try ProductionAppLaunchConfiguration.provider()
-            {
-                let input = try provider.makeOrganizationInput()
-                observeAccountChanges(for: input.cloudWorkspace.backend.kind)
-                let production = try await ProductionRuntimeAssembly.make(
-                    organization: input,
-                    systemPlatformCapabilities: systemPlatformCapabilities
-                )
-                assembly = production
-                dependencies = production.composition.dependencies
-                router = production.composition.router
-            }
+            try await installConfiguredRuntime(systemPlatformCapabilities)
             deliverPendingLink()
             await dependencies.bootstrap()
         } catch {
-            Self.logger.error("startup failed: \(PrivacySafeErrorDiagnostics.label(for: error), privacy: .public)")
-            let failed = AppRuntimeComposition(
-                dependencies: AppDependencies(
-                    bootstrapService: UnconfiguredAppBootstrapService(
-                        message: "Production workspace startup failed: \(error.localizedDescription)"
-                    )
-                ),
-                router: AppRouter()
-            )
-            assembly = nil
-            dependencies = failed.dependencies
-            router = failed.router
-            deliverPendingLink()
-            await dependencies.bootstrap()
+            await installFailedRuntime(after: error)
         }
         lastForegroundSync = .now
+    }
+
+    private func installConfiguredRuntime(_ capabilities: ProductionRuntimeAssembly.OrganizationInput.PlatformCapabilities) async throws {
+        guard explicitComposition == nil, let provider = try loadProvider() else { return }
+        // Observe before building the input, so switching accounts can recover from a failed build.
+        if type(of: provider).usesCloudAccount { observeAccountChanges() }
+        let input = try provider.makeOrganizationInput()
+        if input.cloudWorkspace.backend.kind == .local { accountChanges.stop() }
+        let runtime = try await makeRuntime(input, capabilities)
+        runtimeOwner = runtime.owner
+        dependencies = runtime.composition.dependencies
+        router = runtime.composition.router
+    }
+
+    /// Stays closed: the replacement only reports the failure until a retry starts over.
+    private func installFailedRuntime(after error: any Error) async {
+        Self.logger.error("startup failed: \(PrivacySafeErrorDiagnostics.label(for: error), privacy: .public)")
+        let service = FailedStartupBootstrapService(
+            message: "Production workspace startup failed: \(error.localizedDescription)",
+            retry: { [weak self] in await self?.retryFailedStart() })
+        runtimeOwner = nil
+        dependencies = AppDependencies(bootstrapService: service, offersStartupRetry: true)
+        router = AppRouter()
+        hasFailedStart = true
+        deliverPendingLink()
+        await dependencies.bootstrap()
+    }
+
+    private func retryFailedStart() async {
+        await serialized {
+            guard self.hasFailedStart, let capabilities = self.platformCapabilities else { return }
+            await self.performStop()
+            // Show progress, not the closed failure state, while the runtime is rebuilt.
+            self.dependencies = AppDependencies()
+            await self.performStart(capabilities)
+        }
     }
 
     /// Routes an incoming `nettwork://` link; while the runtime is assembling it is held back.
@@ -223,14 +261,14 @@ final class ProductionAppLaunchController {
         isAwaitingRuntime = true
         accountChanges.stop()
         await dependencies.shutdown()
-        assembly = nil
+        runtimeOwner = nil
         hasStarted = false
+        hasFailedStart = false
     }
 
     /// Only the CloudKit backend has an iCloud account to follow. The observer
-    /// stays installed after a failed assembly so switching accounts can recover.
-    private func observeAccountChanges(for backend: ProductionRuntimeAssembly.OrganizationInput.CloudWorkspace.BackendKind) {
-        guard backend == .cloudKit else { return }
+    /// stays installed after a failed start so switching accounts can recover.
+    private func observeAccountChanges() {
         accountChanges.start { [weak self] in
             Task { await self?.handleCloudAccountChange() }
         }

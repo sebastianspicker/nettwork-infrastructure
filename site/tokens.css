@@ -1,0 +1,41 @@
+/* Navy and teal are the brand colours; the app uses the same values. Green marks an active link. */
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#e6ecf3, #050f2b);
+  --panel: light-dark(#f7f9fc, #07163f);
+  --raised: light-dark(#ffffff, #112149);
+  --ink: light-dark(#07163f, #eef4ff);
+  --ink-soft: light-dark(#46536d, #aebcd6);
+  --line: light-dark(#c8d2df, #263a6b);
+  --edge: light-dark(#6a7890, #7f92ba);
+  --teal: light-dark(#007178, #18e7e0);
+  --teal-soft: light-dark(#d3ecee, #0c3a55);
+  --selected: var(--teal);
+  --selected-ink: light-dark(#ffffff, #07163f);
+  --link: light-dark(#1e7a46, #46c884);
+  --ready: var(--link);
+  --pending: light-dark(#0063b8, #68b5ff);
+  --reserved: light-dark(#6a45a5, #c89bff);
+
+  --metal: light-dark(#1b2745, #3a4c78);
+  --metal-bay: light-dark(#3a4869, #566999);
+  --metal-vent: light-dark(#2c3a5b, #4a5d8c);
+  --metal-light: light-dark(#e3e9f1, #cbd6e8);
+  --metal-edge: light-dark(#07163f, #8a9dc6);
+  --hole: light-dark(#050d24, #040a1c);
+  --lit: #18e7e0;
+
+  --radius: 4px;
+  --gap: 24px;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  font-synthesis: none;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

@@ -22,7 +22,6 @@ final class FloorPlanViewModel {
     var anchors: [FloorPlanAnchor]
     var labels: [ObjectID: String]
     var searchText = ""
-    var visibleLayers: Set<FloorPlanLayer> = Set(FloorPlanLayer.allCases)
     var selectedPDFPage = 0
     var attachmentState: FloorPlanAttachmentState = .idle
     var previewState: FloorPlanPreviewState = .idle
@@ -34,6 +33,8 @@ final class FloorPlanViewModel {
     var stagedDescriptor: SanitizedContentDescriptor?
     let service: any FloorPlanFeatureService
     let onStagedWorkOrder: @MainActor (ObjectID) async -> Void
+    /// Looks up the names of anchored objects.
+    private let resolveLabels: @MainActor ([ObjectID]) async -> [ObjectID: String]
     var pendingPDFSource: (any OpaqueContentSource)?
     /// One generation owns the opaque source and any descriptor it produces.
     /// Completion from an earlier generation must never republish over a newer
@@ -48,20 +49,28 @@ final class FloorPlanViewModel {
         anchors: [FloorPlanAnchor] = [],
         labels: [ObjectID: String] = [:],
         service: any FloorPlanFeatureService,
+        resolveLabels: @escaping @MainActor ([ObjectID]) async -> [ObjectID: String] = { _ in [:] },
         onStagedWorkOrder: @escaping @MainActor (ObjectID) async -> Void = { _ in }
     ) {
         self.floorID = floorID
         self.anchors = anchors
         self.labels = labels
         self.service = service
+        self.resolveLabels = resolveLabels
         self.onStagedWorkOrder = onStagedWorkOrder
     }
 
     var filteredAnchors: [FloorPlanAnchor] {
-        anchors.filter { anchor in
-            guard visibleLayers.contains(.anchor) else { return false }
-            return searchText.isEmpty || (labels[anchor.objectID] ?? anchor.objectID.description).localizedCaseInsensitiveContains(searchText)
-        }
+        searchText.isEmpty ? anchors : anchors.filter { label(for: $0).localizedCaseInsensitiveContains(searchText) }
+    }
+
+    func label(for anchor: FloorPlanAnchor) -> String { labels[anchor.objectID] ?? "Unknown object" }
+
+    /// Names every anchor that has no name yet, so the plan never shows raw identifiers.
+    func loadMissingLabels() async {
+        let missing = Set(anchors.map(\.objectID)).subtracting(labels.keys)
+        guard !missing.isEmpty else { return }
+        labels.merge(await resolveLabels(missing.sorted())) { _, new in new }
     }
     var canBeginAttachmentImport: Bool {
         stagedDescriptor == nil && pendingPDFSource == nil && attachmentOperation == nil

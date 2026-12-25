@@ -23,21 +23,20 @@ extension IPAMWorkspaceScreen {
     var workOrderDetails: some View {
         Section {
             if let vrf = model.selectedVRF {
-                LabeledContent("VRF scope", value: "\(vrf.name) · revision \(vrf.revision)")
-                Text("Every mutation below is staged against this VRF revision. It cannot write authoritative IPAM data.")
+                LabeledContent("VRF scope", value: "\(vrf.name)")
+                Text("The changes below apply to this VRF.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                Text("Select a VRF before staging a request.").foregroundStyle(.secondary)
+                Text("Select a VRF first.").foregroundStyle(.secondary)
             }
             TextField("Work-order title", text: $model.draftTitle)
-            TextField("Ticket", text: $model.ticketID)
             TextField("Notes", text: $model.draftNotes, axis: .vertical)
                 .lineLimit(2...4)
         } header: {
             Label("Work-order request", systemImage: "doc.text")
         } footer: {
-            Text("A title and ticket are required before any IPAM change can be staged.")
+            NettworkFooter("A title and a ticket are required. Each change has its own ticket field.")
         }
     }
 
@@ -64,20 +63,29 @@ extension IPAMWorkspaceScreen {
                     Text(action.rawValue).tag(action)
                 }
             }
-            Button("Stage VLAN membership set") {
+            IPAMTicketAndStatus(model: model, missing: missingMembershipDetail)
+            Button("Add to work orders") {
                 guard let interface = selectedMembershipInterface,
                     let vlan = filteredVLANs.first(where: { $0.id == membershipVLANID })
                 else { return }
                 Task { await model.stageVLANMembership(interface: interface, vlan: vlan, action: membershipAction) }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(selectedMembershipInterface == nil || membershipVLANID == nil || model.selectedVRF == nil || selectedMembershipInterface?.mode == .routed)
-            .accessibilityHint("Stages a work-order request only; it does not change interface VLAN membership authoritatively.")
+            .disabled(missingMembershipDetail != nil)
+            .accessibilityHint("Nothing changes until the work order is completed.")
         } header: {
             Label("VLAN membership change", systemImage: "arrow.triangle.branch")
         } footer: {
-            Text("The request carries the complete access, trunk, or native VLAN membership set for the selected interface.")
+            NettworkFooter("Nothing changes until the work order is completed.")
         }
+    }
+
+    private var missingMembershipDetail: String? {
+        if model.selectedVRF == nil { return "Select a VRF first." }
+        guard let interface = selectedMembershipInterface else { return "Select an interface first." }
+        if interface.mode == .routed { return "A routed interface has no VLAN membership." }
+        if membershipVLANID == nil { return "Select a VLAN first." }
+        return model.missingRequestDetail
     }
 
     @ViewBuilder fileprivate func membershipModeExplanation(_ interface: LogicalInterfaceSnapshot) -> some View {
@@ -85,7 +93,7 @@ extension IPAMWorkspaceScreen {
         case .access:
             Label(
                 "Access interface: add or replace its one native VLAN membership. "
-                    + "Interface mode remains authoritative and unchanged.",
+                    + "The interface mode does not change.",
                 systemImage: "arrow.down.to.line"
             )
             .font(.footnote)
@@ -93,13 +101,13 @@ extension IPAMWorkspaceScreen {
         case .trunk:
             Label(
                 "Trunk interface: add or remove a VLAN, or switch its one native VLAN. "
-                    + "The staged request carries the complete set.",
+                    + "The other VLANs of this interface stay as they are.",
                 systemImage: "arrow.triangle.branch"
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
         case .routed:
-            Label("Routed interface: no access, trunk, or native VLAN membership can be staged with the current request contract.", systemImage: "nosign")
+            Label("A routed interface has no access, trunk or native VLANs.", systemImage: "nosign")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -165,7 +173,7 @@ extension IPAMWorkspaceScreen {
     }
 
     func prefixes(in vrf: VRFSnapshot) -> [IPAMPrefixSnapshot] {
-        model.prefixes.filter { $0.vrfID == vrf.id && matches($0.cidr, $0.name, $0.reservedSummary) }
+        (model.prefixesByVRF[vrf.id] ?? []).filter { matches($0.cidr, $0.name, $0.reservedSummary) }
     }
 
     fileprivate func matches(_ values: String...) -> Bool {
@@ -177,20 +185,6 @@ extension IPAMWorkspaceScreen {
         if address.isConflicted { return .conflicting }
         if address.isPending { return .pending }
         if address.isPlanned { return .planned }
-        return .authoritative
-    }
-
-    func workflowState(_ vrf: VRFSnapshot) -> IPAMWorkflowState {
-        if vrf.isConflicted { return .conflicting }
-        if vrf.isPending { return .pending }
-        if vrf.isPlanned { return .planned }
-        return .authoritative
-    }
-
-    func workflowState(_ prefix: IPAMPrefixSnapshot) -> IPAMWorkflowState {
-        if prefix.isConflicted { return .conflicting }
-        if prefix.isPending { return .pending }
-        if prefix.isPlanned { return .planned }
         return .authoritative
     }
 

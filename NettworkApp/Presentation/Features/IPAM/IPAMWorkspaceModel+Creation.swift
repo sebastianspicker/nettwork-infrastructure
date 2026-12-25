@@ -22,7 +22,7 @@ extension IPAMWorkspaceModel {
     @discardableResult
     func stageNewVRF(name: String) async -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return rejectCreation("Enter a VRF name before staging it.") }
+        guard !name.isEmpty else { return rejectCreation("Enter a name for the VRF.") }
         guard !vrfs.contains(where: { Self.sameName($0.name, name) }) else {
             return rejectCreation("A VRF named \(name) already exists.")
         }
@@ -38,7 +38,7 @@ extension IPAMWorkspaceModel {
             return rejectCreation("Enter a canonical IPv4 or IPv6 address, for example 192.0.2.10 or 2001:db8::1.")
         }
         guard prefixes.contains(where: { $0.vrfID == vrf.id && $0.value.contains(address) }) else {
-            return rejectCreation("The address must fall inside a prefix of \(vrf.name). Stage that prefix first.")
+            return rejectCreation("The address must fall inside a prefix of \(vrf.name). Create that prefix first.")
         }
         return await stageCreation(.createAddressRecord(IPAddressRecord(vrfID: vrf.id, address: address)), scope: .object(vrf.id))
     }
@@ -51,7 +51,7 @@ extension IPAMWorkspaceModel {
             return rejectCreation("Enter a VLAN ID from 1 through 4094.")
         }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return rejectCreation("Enter a VLAN name before staging it.") }
+        guard !name.isEmpty else { return rejectCreation("Enter a name for the VLAN.") }
         guard let scope = vlanScope(groupID: groupID, newGroupName: newGroupName) else {
             return rejectCreation("Select a VLAN group or name a new one.")
         }

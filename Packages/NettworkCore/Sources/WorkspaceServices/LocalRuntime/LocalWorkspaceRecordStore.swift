@@ -24,7 +24,7 @@ public actor LocalWorkspaceRecordStore {
         var records: [String: LocalStoredRecord]
 
         var snapshot: LocalWorkspaceRecordSnapshot {
-            LocalWorkspaceRecordSnapshot(incarnation: incarnation, revision: revision, records: Array(records.values))
+            LocalWorkspaceRecordSnapshot(incarnation: incarnation, revision: revision, recordsByName: records)
         }
     }
 
@@ -46,8 +46,9 @@ public actor LocalWorkspaceRecordStore {
 
     /// Every record (tombstones included) last changed after `revision`, oldest change first.
     public func changes(since revision: UInt64) throws -> [LocalStoredRecord] {
-        try state().records.values.filter { $0.changedAtRevision > revision }
-            .sorted { ($0.changedAtRevision, $0.recordName) < ($1.changedAtRevision, $1.recordName) }
+        try state().records.filter { $0.value.changedAtRevision > revision }
+            .sorted { ($0.value.changedAtRevision, $0.key) < ($1.value.changedAtRevision, $1.key) }
+            .map(\.value)
     }
 
     /// Verified bytes of a stored asset; throws if the file is missing or does not match its digest.

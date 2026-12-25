@@ -75,10 +75,23 @@ public enum PrivacySafeLabelValidator {
     }
 }
 
+/// One bounded part of the labelable objects, in asset code order.
+public struct PrivacySafeLabelPage: Equatable, Sendable {
+    public let labels: [PrivacySafeLabel]
+    /// True when further objects match than `labels` holds.
+    public let hasMore: Bool
+
+    public init(labels: [PrivacySafeLabel], hasMore: Bool = false) {
+        self.labels = labels
+        self.hasMore = hasMore
+    }
+}
+
 /// A source exposes a bounded, account-scoped projection. It must never expose
 /// or accept mutable topology data as label input.
 public protocol PrivacySafeLabelSourcing: Sendable {
-    func labels(in namespace: PersistenceNamespace, limit: Int) async throws -> [PrivacySafeLabel]
+    /// `searchText` narrows by asset code or check text; an empty text matches everything.
+    func labels(in namespace: PersistenceNamespace, matching searchText: String, limit: Int) async throws -> PrivacySafeLabelPage
 }
 
 public struct LabelSheetConfiguration: Equatable, Sendable {

@@ -74,6 +74,8 @@ public protocol ProductionStagedWorkOrderDraftStoring: Sendable {
     func draft(id: ObjectID, in namespace: PersistenceNamespace) async throws -> WorkOrderDraft?
     /// Every staged draft of `namespace`, in a stable order.
     func drafts(in namespace: PersistenceNamespace) async throws -> [WorkOrderDraft]
+    /// Removes one draft; a draft that is not there is already removed.
+    func remove(id: ObjectID, in namespace: PersistenceNamespace) async throws
 }
 
 public actor SessionWorkOrderDraftStore: ProductionStagedWorkOrderDraftStoring {
@@ -91,6 +93,10 @@ public actor SessionWorkOrderDraftStore: ProductionStagedWorkOrderDraftStoring {
 
     public func drafts(in namespace: PersistenceNamespace) -> [WorkOrderDraft] {
         (drafts[namespace] ?? [:]).values.sorted { ($0.title, $0.id.description) < ($1.title, $1.id.description) }
+    }
+
+    public func remove(id: ObjectID, in namespace: PersistenceNamespace) {
+        drafts[namespace]?[id] = nil
     }
 }
 

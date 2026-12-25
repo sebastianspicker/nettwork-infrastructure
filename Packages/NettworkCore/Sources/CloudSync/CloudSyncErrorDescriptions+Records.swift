@@ -17,7 +17,7 @@ extension RemoteRecordValidationError: LocalizedError {
         case .recordOutsideWorkspace, .invalidRecordName, .nonDeterministicRecordName, .duplicateResource:
             "The cloud returned data that does not belong to this workspace. Sync again."
         case .payloadTooLarge, .systemFieldsTooLarge, .emptyPayload:
-            "A synced item has an unexpected size and was skipped. Sync again."
+            "A synced item has an unexpected size, so nothing from this sync was applied. Sync again."
         case .missingChangeTag, .tombstoneNotAllowed, .invalidVisibility:
             "The cloud returned an incomplete item. Sync again."
         case .invalidRecordAsset:
@@ -100,7 +100,7 @@ extension CloudMirrorAdapterError: LocalizedError {
         case .unsupportedSemanticRecord:
             "The cloud contains data from a newer version of the app. Update the app and sync again."
         case .malformedPayload:
-            "A synced item is damaged and was skipped. Sync again."
+            "A synced item is damaged, so nothing from this sync was applied. Sync again."
         }
     }
 }

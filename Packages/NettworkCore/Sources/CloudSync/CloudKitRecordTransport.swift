@@ -249,6 +249,27 @@
             } catch let error as CKError where error.code == .unknownItem { return nil }
         }
 
+        public func releasedReservationLock(
+            for resourceKey: ResourceKey, in workspaceZone: AuthoritativeWorkspaceZone
+        ) async throws -> ExactRecordPrecondition? {
+            guard workspaceZone == account.namespace.workspaceZone else { return nil }
+            let recordID = CKRecord.ID(
+                recordName: CloudRecordNaming.recordName(for: resourceKey, workspaceID: workspaceZone.workspaceID),
+                zoneID: CloudKitProductionBoundary.zoneID(for: workspaceZone))
+            do {
+                let record = try await CloudKitProductionBoundary.database(in: container, account: account).record(for: recordID)
+                guard record.recordType == CloudRecordNaming.reservationLockRecordType,
+                    record["resourceKey"] as? String == resourceKey.description,
+                    record["workspaceID"] as? String == workspaceZone.workspaceID.description,
+                    (record["isDeleted"] as? NSNumber)?.boolValue == true, let changeTag = record.recordChangeTag
+                else { return nil }
+                let archivedFields = try NSKeyedArchiver.archivedData(withRootObject: record, requiringSecureCoding: true)
+                return ExactRecordPrecondition(systemFields: archivedFields, changeTag: changeTag)
+            } catch let error as CKError where error.code == .unknownItem {
+                return nil
+            }
+        }
+
         public func exactRecord(
             for resourceKey: ResourceKey,
             in workspaceZone: AuthoritativeWorkspaceZone

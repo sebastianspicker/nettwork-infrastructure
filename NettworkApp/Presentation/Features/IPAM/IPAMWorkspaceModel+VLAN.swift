@@ -10,7 +10,7 @@ extension IPAMWorkspaceModel {
         action: VLANMembershipStagingAction
     ) async {
         guard let vrf = selectedVRF else {
-            state = .unavailable("Select a VRF before staging a VLAN membership request.")
+            state = .unavailable("Select a VRF first.")
             return
         }
         guard interface.mode != .routed else {
@@ -19,7 +19,7 @@ extension IPAMWorkspaceModel {
         }
         let current = interface.vlanMemberships
         guard current.allSatisfy({ $0.isActive && $0.interfaceID == interface.id }) else {
-            state = .conflict("The interface VLAN snapshot is incomplete. Refresh before staging this change.")
+            state = .conflict("Not all VLANs of this interface are loaded. Sync and try again.")
             return
         }
         guard
@@ -65,6 +65,8 @@ extension IPAMWorkspaceModel {
             }
             desired.removeAll { $0.vlanID == vlan.id }
         case .makeNative:
+            // An access interface holds exactly one membership, so this replaces it.
+            if interface.mode == .access { return [InterfaceVLANMembership(interfaceID: interface.id, vlanID: vlan.id, isNative: true)] }
             if !desired.contains(where: { $0.vlanID == vlan.id }) { desired.append(InterfaceVLANMembership(interfaceID: interface.id, vlanID: vlan.id)) }
             desired = desired.map { membership in
                 var value = membership

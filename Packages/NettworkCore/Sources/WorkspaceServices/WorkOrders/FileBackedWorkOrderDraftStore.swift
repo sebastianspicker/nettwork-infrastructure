@@ -45,6 +45,13 @@ public actor FileBackedWorkOrderDraftStore: ProductionStagedWorkOrderDraftStorin
         try currentDrafts(in: namespace).values.sorted { ($0.title, $0.id.description) < ($1.title, $1.id.description) }
     }
 
+    public func remove(id: ObjectID, in namespace: PersistenceNamespace) throws {
+        var drafts = try currentDrafts(in: namespace)
+        guard drafts.removeValue(forKey: id) != nil else { return }
+        try persist(drafts, in: namespace)
+        loaded[namespace] = drafts
+    }
+
     private func currentDrafts(in namespace: PersistenceNamespace) throws -> [ObjectID: WorkOrderDraft] {
         if let drafts = loaded[namespace] { return drafts }
         let drafts = try load(namespace)
@@ -91,7 +98,7 @@ public actor FileBackedWorkOrderDraftStore: ProductionStagedWorkOrderDraftStorin
             namespace.containerIdentifier, namespace.cloudKitAccountRecordName, namespace.workspaceID.description,
             namespace.zoneName, namespace.zoneOwnerRecordName, String(namespace.sessionGeneration),
         ].joined(separator: "\u{0}")
-        let digest = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: Data(identity.utf8)).lowercaseHexadecimal
         return directory.appendingPathComponent("drafts-\(digest).json", isDirectory: false)
     }
 

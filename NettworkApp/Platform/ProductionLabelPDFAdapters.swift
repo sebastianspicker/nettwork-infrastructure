@@ -19,6 +19,8 @@ enum PlatformLabelPDFError: LocalizedError {
     case invalidLabel
     case renderingUnavailable
     case presentationUnavailable
+    case labelTooSmallForQRCode
+    case textDoesNotFit(assetCode: String)
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +28,8 @@ enum PlatformLabelPDFError: LocalizedError {
         case .invalidLabel: "A label does not satisfy the privacy-safe label contract."
         case .renderingUnavailable: "The QR label PDF could not be rendered."
         case .presentationUnavailable: "The export or print sheet cannot be presented from the current screen."
+        case .labelTooSmallForQRCode: "This label size is too small for the QR code. Use at least 26.5 by 17 mm."
+        case .textDoesNotFit(let assetCode): "\(assetCode) does not fit on this label size. Choose a larger label."
         }
     }
 }
@@ -52,6 +56,9 @@ struct PlatformLabelPDFLayout {
         let labelSize = CGSize(
             width: configuration.labelWidthMillimeters * Self.pointsPerMillimeter, height: configuration.labelHeightMillimeters * Self.pointsPerMillimeter
         )
+        guard PlatformLabelContentLayout.qrSide(for: labelSize) >= PlatformLabelContentLayout.minimumQRSide else {
+            throw PlatformLabelPDFError.labelTooSmallForQRCode
+        }
         guard labelSize.width * CGFloat(configuration.columns) + margin * 2 <= Self.pageSize.width,
             labelSize.height * CGFloat(configuration.rows) + margin * 2 <= Self.pageSize.height
         else {
@@ -152,15 +159,12 @@ final class ProductionLabelPDFGenerator: @unchecked Sendable, LabelPDFGenerating
         context.setLineWidth(0.75)
         context.stroke(rect.insetBy(dx: 1, dy: 1))
 
-        let qrSide = min(rect.height - 12, rect.width * 0.47)
-        let qrRect = CGRect(x: rect.minX + 6, y: rect.minY + 6, width: qrSide, height: qrSide)
-        try drawQRCode(label.qrPayload, in: qrRect, context: context)
-
-        let textX = qrRect.maxX + 6
-        let textWidth = rect.maxX - textX - 6
-        drawText(label.assetCode, at: CGPoint(x: textX, y: rect.minY + 20), width: textWidth, size: 10, context: context)
-        drawText(label.checkText, at: CGPoint(x: textX, y: rect.minY + 38), width: textWidth, size: 8, context: context)
-        drawText(label.route, at: CGPoint(x: textX, y: rect.minY + 56), width: textWidth, size: 5.5, context: context)
+        let layout = try PlatformLabelContentLayout(
+            rect: rect, assetCode: label.assetCode, checkText: label.checkText, route: label.route)
+        try drawQRCode(label.qrPayload, in: layout.qrRect, context: context)
+        for line in layout.lines {
+            drawText(line, clippedTo: rect, context: context)
+        }
     }
 
     private func drawQRCode(_ data: Data, in rect: CGRect, context: CGContext) throws {
@@ -189,18 +193,17 @@ final class ProductionLabelPDFGenerator: @unchecked Sendable, LabelPDFGenerating
         context.restoreGState()
     }
 
-    private func drawText(_ string: String, at point: CGPoint, width: CGFloat, size: CGFloat, context: CGContext) {
-        let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+    private func drawText(_ text: PlatformLabelContentLayout.TextLine, clippedTo rect: CGRect, context: CGContext) {
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
+            .font: PlatformLabelContentLayout.font(size: text.size),
             .foregroundColor: CGColor(gray: 0, alpha: 1),
         ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text.text, attributes: attributes))
         context.saveGState()
-        context.clip(to: CGRect(x: point.x, y: point.y - size, width: width, height: size + 4))
+        context.clip(to: text.rect.intersection(rect))
         // The page is flipped (y down); without this glyphs render upside down below the baseline.
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.textPosition = point
+        context.textPosition = text.baseline
         CTLineDraw(line, context)
         context.restoreGState()
     }
@@ -266,7 +269,8 @@ private struct ValidatedLabel {
         }
 
         func print(_ document: LabelPDFDocument) async throws {
-            guard let presentation = presentationContext.presentingViewController else {
+            guard UIPrintInteractionController.isPrintingAvailable, let presentation = presentationContext.presentingViewController
+            else {
                 throw PlatformLabelPDFError.presentationUnavailable
             }
             let controller = UIPrintInteractionController.shared
@@ -276,13 +280,19 @@ private struct ValidatedLabel {
             controller.printInfo = info
             controller.printingItem = document.data
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                controller.present(from: presentation.view.bounds, in: presentation.view, animated: true) { _, _, error in
+                var pending: CheckedContinuation<Void, any Error>? = continuation
+                let finish = { (error: (any Error)?) in
                     if let error {
-                        continuation.resume(throwing: error)
+                        pending?.resume(throwing: error)
                     } else {
-                        continuation.resume()
+                        pending?.resume()
                     }
+                    pending = nil
                 }
+                let presented = controller.present(from: presentation.view.bounds, in: presentation.view, animated: true) { _, _, error in
+                    finish(error)
+                }
+                if !presented { finish(PlatformLabelPDFError.presentationUnavailable) }
             }
         }
     }
@@ -300,44 +310,27 @@ private struct ValidatedLabel {
 
     @MainActor
     final class PlatformLabelPDFPrinter: LabelPrinting {
+        /// The sheet is laid out for the full page, so it prints unscaled and without margins.
+        static func printInfo() -> NSPrintInfo {
+            let info = NSPrintInfo(dictionary: [:])
+            info.topMargin = 0
+            info.bottomMargin = 0
+            info.leftMargin = 0
+            info.rightMargin = 0
+            return info
+        }
+
         func print(_ document: LabelPDFDocument) async throws {
-            guard let view = PlatformPDFPrintView(data: document.data) else {
+            guard let pdf = PDFDocument(data: document.data), pdf.pageCount > 0,
+                let operation = pdf.printOperation(for: Self.printInfo(), scalingMode: .pageScaleNone, autoRotate: false)
+            else {
                 throw PlatformLabelPDFError.renderingUnavailable
             }
-            let operation = NSPrintOperation(view: view)
             operation.jobTitle = "Nettwork Labels"
             // `run()` is false for a user cancel and for a failed job alike; only a cancel is not an error.
             guard operation.run() || operation.printInfo.jobDisposition == .cancel else {
                 throw PlatformLabelPDFError.presentationUnavailable
             }
-        }
-    }
-
-    private final class PlatformPDFPrintView: NSView {
-        private let document: PDFDocument
-
-        init?(data: Data) {
-            guard let document = PDFDocument(data: data), document.pageCount > 0 else { return nil }
-            self.document = document
-            super.init(frame: NSRect(origin: .zero, size: PlatformLabelPDFLayout.pageSize))
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func knowsPageRange(_ range: NSRangePointer) -> Bool {
-            range.pointee = NSRange(location: 1, length: document.pageCount)
-            return true
-        }
-
-        override func rectForPage(_ page: Int) -> NSRect { bounds }
-
-        override func draw(_ dirtyRect: NSRect) {
-            super.draw(dirtyRect)
-            NSColor.white.setFill()
-            bounds.fill()
-            guard let context = NSGraphicsContext.current?.cgContext else { return }
-            let pageIndex = max((NSPrintOperation.current?.currentPage ?? 1) - 1, 0)
-            document.page(at: pageIndex)?.draw(with: .mediaBox, to: context)
         }
     }
 #endif

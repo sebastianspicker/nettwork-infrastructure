@@ -15,7 +15,8 @@ enum LocalRuntimePolicies {
     /// One fixed generation: a local identity has no account switch, and the
     /// mirror namespace key (which includes the generation) survives relaunches.
     static let sessionGeneration: UInt64 = 1
-    static let attachmentStagingLifetime: TimeInterval = 15 * 60
+    /// Evidence can be prepared in the morning and reserved in the afternoon.
+    static let attachmentStagingLifetime: TimeInterval = 24 * 60 * 60
     static let workOrderReservationLifetime: TimeInterval = 15 * 60
     static let cancellationReleaseLifetime: TimeInterval = 5 * 60
     static let telemetryRetention = SyncTelemetryRetentionPolicy(maximumEventAgeSeconds: 86_400, maximumEventCount: 100)

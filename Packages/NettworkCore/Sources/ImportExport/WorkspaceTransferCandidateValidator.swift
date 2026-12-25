@@ -206,14 +206,15 @@ enum WorkspaceTransferCandidateValidator {
         try validateReservationLocks(released, workOrders: index.workOrders, terminal: true)
         let liveKeys = Dictionary(grouping: live, by: \.workOrderID).mapValues { Set($0.map(\.id)) }
         let releasedKeys = Dictionary(grouping: released, by: \.workOrderID).mapValues { Set($0.map(\.id)) }
+        let allLocks = Set(index.liveLocks.keys).union(index.releasedLocks.keys)
         for workOrder in workOrders {
-            try validateLockState(workOrder, live: liveKeys[workOrder.id] ?? [], released: releasedKeys[workOrder.id] ?? [])
+            try validateLockState(workOrder, live: liveKeys[workOrder.id] ?? [], released: releasedKeys[workOrder.id] ?? [], allLocks: allLocks)
         }
     }
 
     private static func validateLockState(
         _ workOrder: WorkOrder, live: Set<ResourceKey>,
-        released: Set<ResourceKey>
+        released: Set<ResourceKey>, allLocks: Set<ResourceKey>
     ) throws {
         let expected = Set(workOrder.reservation?.resourceKeys.map(ResourceKey.reservationLock(for:)) ?? [])
         switch workOrder.status {
@@ -222,19 +223,23 @@ enum WorkspaceTransferCandidateValidator {
         case .reserved, .approved, .executing, .cancellationRequested:
             guard !expected.isEmpty, live == expected, released.isEmpty else { throw WorkspaceTransferValidationError.operationalValidationFailed }
         case .completed, .cancelled, .reconciliation:
-            try validateTerminalLockState(workOrder, expected: expected, live: live, released: released)
+            try validateTerminalLockState(workOrder, expected: expected, live: live, released: released, allLocks: allLocks)
         }
     }
 
+    /// A later work order on the same resource takes over the lock record. So a finished order may miss a lock,
+    /// but only if that lock is in the archive under another order.
     private static func validateTerminalLockState(
         _ workOrder: WorkOrder, expected: Set<ResourceKey>,
-        live: Set<ResourceKey>, released: Set<ResourceKey>
+        live: Set<ResourceKey>, released: Set<ResourceKey>, allLocks: Set<ResourceKey>
     ) throws {
         guard live.isEmpty else { throw WorkspaceTransferValidationError.operationalValidationFailed }
         if workOrder.reservation == nil {
             guard expected.isEmpty, released.isEmpty else { throw WorkspaceTransferValidationError.operationalValidationFailed }
         } else {
-            guard !expected.isEmpty, released == expected else { throw WorkspaceTransferValidationError.operationalValidationFailed }
+            guard !expected.isEmpty, released.isSubset(of: expected), expected.isSubset(of: allLocks) else {
+                throw WorkspaceTransferValidationError.operationalValidationFailed
+            }
         }
     }
 

@@ -15,6 +15,8 @@ extension SwiftDataFeatureReadAdapter {
             from: portID, in: projection.topology, enrichment: projection.enrichment,
             limits: TraceTraversalLimits(maximumSegmentsPerPath: 256, maximumPaths: 64))
         let wording = TraceWording(paths: result.paths)
+        let plannedPorts = Set(projection.topology.plannedWork.flatMap(\.portIDs).map(ResourceKey.object))
+        let isPlanned = { (key: ResourceKey) in plannedPorts.contains(key) || projection.hasPendingWork(for: key) }
         let branches = result.paths.prefix(64).map { path in
             let orderedNodes = direction == .reverse ? Array(path.nodes.reversed()) : path.nodes
             let orderedSegments = direction == .reverse ? Array(path.segments.reversed()) : path.segments
@@ -26,16 +28,19 @@ extension SwiftDataFeatureReadAdapter {
                         deviceName: node.device?.name ?? "Unknown device",
                         portLabel: node.portLabel,
                         faceName: node.portFace.rawValue,
-                        roomRack: node.rack.map { "\($0.locationPath.map(\.name).joined(separator: " / ")) · \($0.assetCode.value)" } ?? "Unracked",
+                        roomRack: node.rack.map { "\($0.locationPath.map(\.name).joined(separator: " / ")), \($0.assetCode.value)" } ?? "Unracked",
                         logicalContext: node.interfaces.flatMap { interface in
                             [interface.name] + interface.addresses
                                 + interface.vlans.map {
                                     "VLAN \($0.number) \($0.name)"
                                 }
-                        }
+                        },
+                        connector: node.connector
                     )
                 },
-                segments: orderedSegments.prefix(255).map { Self.traceSegmentSnapshot($0, topology: projection.topology) },
+                segments: orderedSegments.prefix(255).map {
+                    Self.traceSegmentSnapshot($0, topology: projection.topology, isPlanned: isPlanned(.object($0.segment.id)))
+                },
                 warnings: path.warnings.map(wording.warning),
                 termination: wording.termination(path.termination)
             )
@@ -43,17 +48,19 @@ extension SwiftDataFeatureReadAdapter {
         return TraceInspectionSnapshot(
             startPortID: portID,
             branches: branches,
-            globalWarnings: ["Inspection direction: \(direction.rawValue)"] + result.warnings.map(wording.warning),
+            globalWarnings: result.warnings.map(wording.warning),
             isStale: projection.syncState?.lastSuccessfulServerContact == nil,
-            hasPendingWork: !projection.topology.plannedWork.isEmpty || projection.workOrders.contains { Self.isPending($0.status) },
+            hasPendingWork: Self.anyResource(of: result.paths, matches: isPlanned),
             hasConflict: projection.conflictResourceKeys.contains(.object(portID))
-                || result.paths.contains { path in
-                    path.nodes.contains { projection.conflictResourceKeys.contains(.object($0.id)) }
-                        || path.segments.contains {
-                            projection.conflictResourceKeys.contains(.object(Self.stableObjectID($0.id)))
-                        }
-                }
+                || Self.anyResource(of: result.paths, matches: projection.conflictResourceKeys.contains)
         )
+    }
+
+    /// Whether a port or a cable on one of the paths matches.
+    private static func anyResource(of paths: [RichPhysicalPath], matches: (ResourceKey) -> Bool) -> Bool {
+        paths.contains { path in
+            path.nodes.contains { matches(.object($0.id)) } || path.segments.contains { matches(.object($0.segment.id)) }
+        }
     }
 
     public func catalog(in namespace: PersistenceNamespace) async throws -> [TemplateCatalogItem] {

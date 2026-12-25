@@ -35,8 +35,7 @@ module SwiftQuality
     end
 
     def callable_symbol(opening, closing)
-      prefix = @sanitized[[opening - 2_000, 0].max...opening]
-      suffix = prefix.split(/[{};]/).last.to_s
+      suffix = declaration_before(opening)
       function = suffix.match(/\bfunc\s+([A-Za-z_]\w*)[^{}]*\z/m)
       return "func #{function[1]}" if function
       return "init" if suffix.match?(/\binit(?:\?|!)?\s*(?:<[^{}]*>)?\s*\([^{}]*\)[^{}]*\z/m)
@@ -44,6 +43,22 @@ module SwiftQuality
       return "subscript" if suffix.match?(/\bsubscript\s*\([^{}]*\)[^{}]*\z/m)
       return "SwiftUI body" if suffix.match?(/\bvar\s+body\s*:[^{}=]*\z/m)
       return "closure" if closure_body?(suffix, @sanitized[(opening + 1)...closing])
+    end
+
+    # The text between the previous statement and the brace. Braces inside a parameter list belong to a default
+    # closure such as `init(now: () -> Date = { Date() })`, so they are blanked instead of ending the search.
+    def declaration_before(opening)
+      depth = 0
+      reversed = +""
+      (opening - 1).downto([opening - 2_000, 0].max) do |index|
+        character = @sanitized[index]
+        depth += 1 if character == ")"
+        depth -= 1 if character == "(" && depth.positive?
+        break if depth.zero? && "{};".include?(character)
+
+        reversed << ("{};".include?(character) ? " " : character)
+      end
+      reversed.reverse
     end
 
     def closure_body?(prefix, content)

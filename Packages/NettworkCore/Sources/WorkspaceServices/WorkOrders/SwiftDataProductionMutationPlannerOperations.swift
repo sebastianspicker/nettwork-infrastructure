@@ -96,10 +96,14 @@ extension SwiftDataProductionMutationPlanner {
                 throw ProductionMutationPlannerError.missingTopologyObject(.object(sourceTemplateID ?? target.id))
             }
         case .migration:
-            guard !migrations.isEmpty else {
-                throw ProductionMutationPlannerError.missingTopologyObject(.object(target.id))
-            }
+            try validateMigrationTarget(target, migrations: migrations, snapshot: snapshot)
         }
+    }
+
+    /// The draft carries the whole template and saves it, so an older copy would undo a newer edit.
+    private func validateMigrationTarget(_ target: DeviceType, migrations: [DeviceTemplateMigrationPlan], snapshot: Snapshot) throws {
+        guard !migrations.isEmpty else { throw ProductionMutationPlannerError.missingTopologyObject(.object(target.id)) }
+        guard snapshot.deviceTypes[target.id] == target else { throw ProductionMutationPlannerError.staleTemplate(.object(target.id)) }
     }
 
     private func replaceDeviceType(_ target: DeviceType, in topology: inout PhysicalTopology) {

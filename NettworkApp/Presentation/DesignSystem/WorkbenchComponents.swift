@@ -38,6 +38,8 @@ extension InspectorPropertyRow where Value == Text {
 enum NettworkNoticeStyle: Sendable {
     case information
     case success
+    case pending
+    case reserved
     case warning
     case critical
 
@@ -45,6 +47,8 @@ enum NettworkNoticeStyle: Sendable {
         switch self {
         case .information: .information
         case .success: .ready
+        case .pending: .pending
+        case .reserved: .reserved
         case .warning: .offline
         case .critical: .conflict
         }
@@ -83,7 +87,7 @@ struct NettworkNotice: View {
             .padding(.vertical, NettworkSpacing.standard)
         }
         .padding(.trailing, NettworkSpacing.standard)
-        .background(style.role.color.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(style.role.color.opacity(0.10), in: RoundedRectangle(cornerRadius: NettworkRadius.panel, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -117,5 +121,19 @@ struct NettworkLoadingState: View {
             .controlSize(.regular)
             .padding(NettworkSpacing.large)
             .accessibilityElement(children: .combine)
+    }
+}
+
+/// Explains a list section below its rows. The Mac cuts a plain footer off after one line.
+struct NettworkFooter: View {
+    private let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

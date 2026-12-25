@@ -19,7 +19,7 @@ struct TemplateCatalogDetailScreen: View {
             Section {
                 NettworkPageHeader(
                     item.name,
-                    subtitle: "Review the definition and impact before staging a change request.",
+                    subtitle: "See what the template contains and which devices use it.",
                     systemImage: "square.stack.3d.up"
                 )
             }
@@ -33,7 +33,7 @@ struct TemplateCatalogDetailScreen: View {
                 onMigration: onMigration,
                 onInstantiate: onInstantiate
             )
-            TemplateMigrationImpactSection(impacts: model.impacts)
+            TemplateMigrationImpactSection(phase: model.impactPhase, impacts: model.impacts)
         }
         .navigationTitle(item.name)
         .task(id: item.id) {
@@ -110,7 +110,7 @@ private struct TemplateChangeRequestsSection: View {
 
     var body: some View {
         Section("Change requests") {
-            Text("Each option opens a request that is staged for review. The template definition remains unchanged until that workflow completes.")
+            Text("The template does not change until the work order is completed.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button("Clone template") { onClone(template) }.disabled(!model.canRequestChanges)
@@ -127,13 +127,13 @@ private struct TemplateMigrationDecisionSection: View {
 
     var body: some View {
         Section("Migration decisions") {
-            Text("Review the proposed impacts before deciding which device migrations to stage.")
+            Text("Check what changes on each device, then choose which ones to update.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if model.migrationPlans.isEmpty {
-                Text("No per-device migration plans are available for staging.").foregroundStyle(.secondary)
+                Text("No device needs an update.").foregroundStyle(.secondary)
             } else {
-                Button("Review and stage migration decisions") { onMigration(template, model.migrationPlans) }
+                Button("Choose devices to update") { onMigration(template, model.migrationPlans) }
                     .disabled(!model.canRequestChanges)
             }
         }
@@ -141,11 +141,18 @@ private struct TemplateMigrationDecisionSection: View {
 }
 
 private struct TemplateMigrationImpactSection: View {
+    let phase: TemplateImpactPhase
     let impacts: [TemplateMigrationImpactSnapshot]
 
     var body: some View {
         Section("Migration impact") {
-            if impacts.isEmpty {
+            if phase == .loading {
+                NettworkLoadingState("Loading migration impact")
+            } else if phase == .failed {
+                Label("Migration impact could not be loaded. Open the template again to retry.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("templates.impact-error")
+            } else if impacts.isEmpty {
                 Text("No impacted ports were reported.").foregroundStyle(.secondary)
             } else {
                 ForEach(impacts) { impact in
@@ -190,7 +197,7 @@ struct ModuleTemplateDetailScreen: View {
             Section {
                 NettworkPageHeader(
                     template.name,
-                    subtitle: "Review this module definition and stage a request for any change.",
+                    subtitle: "See what this module contains and change it through a work order.",
                     systemImage: "puzzlepiece.extension"
                 )
             }
@@ -202,7 +209,7 @@ struct ModuleTemplateDetailScreen: View {
                 TemplateCSVPreview(moduleTemplate: template)
             }
             Section("Change requests") {
-                Text("Changes are staged for review and do not update the module directly from this screen.")
+                Text("The module does not change until the work order is completed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("Clone module template", action: onClone).disabled(!model.canRequestChanges)

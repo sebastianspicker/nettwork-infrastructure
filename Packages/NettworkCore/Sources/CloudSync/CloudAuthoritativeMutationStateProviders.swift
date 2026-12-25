@@ -70,9 +70,9 @@ public struct CloudExactAuthoritativeMutationStateProvider: AuthoritativeMutatio
         }
         let assertionByKey = assertionsByKey(mutation.readAssertions)
         let stateKeys = try stateKeys(mutation.resourceKeys, assertions: assertionByKey, tooLarge: CloudExactMutationStateError.mutationTooLarge)
-        var known = [ResourceKey: ExactRecordPrecondition]()
+        var known = try await releasedLocks(replacedBy: mutation)
         var currentWorkOrder: WorkOrder?
-        for key in stateKeys.sorted() {
+        for key in stateKeys.sorted() where known[key] == nil {
             guard let snapshot = try await reader.exactRecord(for: key, in: mutation.workspaceZone) else {
                 continue
             }
@@ -90,6 +90,15 @@ public struct CloudExactAuthoritativeMutationStateProvider: AuthoritativeMutatio
             }
         }
         return AuthoritativeMutationState(knownRecords: known, currentWorkOrder: currentWorkOrder)
+    }
+
+    /// The released locks that the lock saves of `mutation` take over.
+    private func releasedLocks(replacedBy mutation: AuthoritativeMutation) async throws -> [ResourceKey: ExactRecordPrecondition] {
+        var released = [ResourceKey: ExactRecordPrecondition]()
+        for save in mutation.saves where save.recordType == WorkspaceRecordType.resourceReservationLockSource {
+            released[save.resourceKey] = try await reader.releasedReservationLock(for: save.resourceKey, in: mutation.workspaceZone)
+        }
+        return released
     }
 
     public func state(for mutation: AuthoritativeActivationMutation) async throws -> AuthoritativeActivationMutationState {

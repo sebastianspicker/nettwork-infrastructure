@@ -78,6 +78,13 @@ test "$master_width" = "1024" && test "$master_height" = "1024" && test "$master
     exit 1
 }
 
+for vector in nettwork-mark nettwork-wordmark nettwork-lockup nettwork-lockup-dark; do
+    test -s "$repo_root/Design/Brand/$vector.svg" || {
+        echo "Missing brand vector: Design/Brand/$vector.svg" >&2
+        exit 1
+    }
+done
+
 for colorset in "$catalog"/*.colorset/Contents.json; do
     test "$(jq '.colors | length' "$colorset")" -eq 2 || {
         echo "$colorset must contain light and dark colors" >&2

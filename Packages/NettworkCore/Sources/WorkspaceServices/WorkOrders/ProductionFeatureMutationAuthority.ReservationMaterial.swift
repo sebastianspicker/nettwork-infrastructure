@@ -48,13 +48,17 @@ extension ProductionFeatureMutationAuthority {
 
     func commitReservation(_ material: ReservationMaterial, trusted: TrustedProductionSession, namespace: PersistenceNamespace) async throws {
         let workspaceAssertion = try await activeWorkspaceAssertion(in: namespace)
+        var known = [workspaceAssertion.resourceKey: workspaceAssertion.precondition]
+        for lock in material.lockSaves {
+            known[lock.resourceKey] = try await exactRecords.releasedReservationLock(for: lock.resourceKey, in: namespace.workspaceZone)
+        }
         let mutation = try AuthoritativeWorkOrderMutationFactory.make(
             operationID: material.operationID,
             workspaceZone: namespace.workspaceZone,
             actor: trusted.actorSnapshot,
             currentWorkOrder: nil,
             updatedWorkOrder: material.workOrder,
-            state: AuthoritativeMutationState(knownRecords: [workspaceAssertion.resourceKey: workspaceAssertion.precondition]),
+            state: AuthoritativeMutationState(knownRecords: known),
             saves: material.lockSaves,
             readAssertions: [workspaceAssertion],
             policyVersion: policy.policyVersion

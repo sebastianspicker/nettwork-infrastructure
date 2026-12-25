@@ -1,4 +1,4 @@
-.PHONY: generate check format check-format check-scripts check-web check-config check-syntax check-assets check-whitespace check-architecture check-quality build-package lint-docs verify-source verify-package verify-native benchmark
+.PHONY: generate check format check-format check-scripts check-web check-config check-syntax check-assets check-whitespace check-architecture check-quality build-package test lint-docs verify-source verify-package verify-native benchmark
 
 NATIVE_DERIVED_DATA ?= $(CURDIR)/DerivedData
 
@@ -40,8 +40,16 @@ check-config:
 	ruby -e 'require "yaml"; spec = YAML.load_file("project.yml"); abort "missing Nettwork targets" unless spec.dig("targets", "Nettwork") && spec.dig("targets", "NettworkMac")'
 	plutil -lint NettworkApp/Resources/Info.plist Config/Nettwork-iOS.entitlements \
 		Config/Nettwork-macOS.entitlements
-	plutil -extract 'com\.apple\.security\.files\.user-selected\.read-write' raw Config/Nettwork-macOS.entitlements >/dev/null
-	plutil -extract 'com\.apple\.security\.print' raw Config/Nettwork-macOS.entitlements >/dev/null
+	test "$$(plutil -extract 'com\.apple\.security\.files\.user-selected\.read-write' raw Config/Nettwork-macOS.entitlements)" = true
+	test "$$(plutil -extract 'com\.apple\.security\.print' raw Config/Nettwork-macOS.entitlements)" = true
+	plutil -lint NettworkApp/Resources/PrivacyInfo.xcprivacy
+	@for file in Config/Nettwork-iOS-Alpha.entitlements Config/Nettwork-macOS-Alpha.entitlements; do \
+		plutil -lint "$$file" || exit 1; \
+		if grep -qE 'icloud|aps-environment|com\.apple\.security\.network\.client' "$$file"; then \
+			echo "$$file claims iCloud, push or network rights"; \
+			exit 1; \
+		fi; \
+	done
 
 check-syntax:
 	@command -v rg >/dev/null || { \
@@ -57,7 +65,9 @@ check-assets:
 	bash scripts/validate-assets.sh
 
 check-whitespace:
-	@git ls-files --cached --others --exclude-standard | while IFS= read -r file; do \
+	@files=$$(git ls-files --cached --others --exclude-standard) || exit 1; \
+	printf '%s\n' "$$files" | while IFS= read -r file; do \
+		test -e "$$file" || continue; \
 		case "$$file" in *.md) continue ;; esac; \
 		output=$$(git diff --no-index --check /dev/null "$$file" 2>&1); \
 		result_code=$$?; \
@@ -76,6 +86,11 @@ check-quality:
 
 build-package:
 	swift build --package-path Packages/NettworkCore -Xswiftc -warnings-as-errors
+
+# The tests are kept outside the public repository. The manifest declares them only when they are present.
+test:
+	@test -d Packages/NettworkCore/Tests || { echo "test: this checkout contains no tests"; exit 1; }
+	swift test --package-path Packages/NettworkCore -Xswiftc -warnings-as-errors
 
 lint-docs:
 	npm run lint:markdown

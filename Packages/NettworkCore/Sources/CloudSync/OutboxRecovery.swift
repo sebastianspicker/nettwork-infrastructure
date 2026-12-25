@@ -160,13 +160,25 @@ public actor CloudOutboxReplayer {
             inFlight[operation.operationID] = remaining > 0 ? remaining : nil
         }
         do {
+            // The store accepts a result only for an operation that is marked as being uploaded.
             try await outbox.recordAttempt(operationID: operation.operationID, at: now, namespace: namespace)
+            if let earlier = try await outcomeOfEarlierAttempt(operation) {
+                return try await recordedResult(.accepted(receipt: earlier), operation: operation, namespace: namespace, now: now)
+            }
             try OfflineExecutionEligibility.validate(operation, account: account, actor: actor)
             try OfficialClientPolicy.authorizeMutation(actor: actor, account: account)
             let state = try await stateProvider.state(for: operation.envelope.mutation)
             let outcome = try await transport.saveAtomically(CloudMutationEncoder.encode(operation.envelope.mutation, against: state))
             return try await recordedResult(outcome, operation: operation, namespace: namespace, now: now)
         } catch { return await failedReplay(operation, namespace: namespace, now: now, error: error) }
+    }
+
+    /// The receipt of an attempt that committed although its response was lost. Encoding it again would fail,
+    /// because its records exist by now, and would mark a committed operation as poisoned. The receipt is
+    /// checked against the operation when it is recorded.
+    private func outcomeOfEarlierAttempt(_ operation: OutboxOperation) async throws -> OperationReceipt? {
+        guard operation.attemptCount > 0, let receiptLookup else { return nil }
+        return try await receiptLookup.receipt(operationID: operation.operationID, in: operation.envelope.mutation.workspaceZone)
     }
 
     private func recordedResult(_ outcome: CloudSaveResult, operation: OutboxOperation, namespace: PersistenceNamespace, now: Date) async throws

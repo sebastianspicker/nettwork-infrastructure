@@ -19,10 +19,11 @@ fail() {
     failures=1
 }
 
-# Matches attributed imports (`@preconcurrency`, `@_exported`, `@testable`) and
-# declaration imports (`import class SwiftData.ModelContext`).
+# Matches attributed imports (`@preconcurrency`, `@_exported`, `@testable`),
+# access-level imports (`public import`), declaration imports (`import class
+# SwiftData.ModelContext`), and imports that follow a semicolon.
 import_pattern() {
-    printf '%s' '^\s*(@[A-Za-z_]+(\([^)]*\))?\s+)*import\s+((typealias|struct|class|enum|protocol|let|var|func|actor)\s+)?('"$1"')(\.|\s|$)'
+    printf '%s' '(^|;)\s*(@[A-Za-z_]+(\([^)]*\))?\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+((typealias|struct|class|enum|protocol|let|var|func|actor)\s+)?('"$1"')(\.|\s|;|$)'
 }
 
 forbid_imports() {

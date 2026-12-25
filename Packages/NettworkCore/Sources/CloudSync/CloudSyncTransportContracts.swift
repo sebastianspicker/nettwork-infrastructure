@@ -76,6 +76,18 @@ public protocol CloudExactRecordReading: Sendable {
     func exactRecord(
         for resourceKey: ResourceKey, in workspaceZone: AuthoritativeWorkspaceZone
     ) async throws -> CloudExactRecordSnapshot?
+
+    /// The exact precondition of a reservation lock that a finished work order
+    /// released, or nil if the record is absent, live or not a lock. A lock is
+    /// one record per resource, so the next reservation must replace this
+    /// tombstone; every other tombstone stays final.
+    func releasedReservationLock(
+        for resourceKey: ResourceKey, in workspaceZone: AuthoritativeWorkspaceZone
+    ) async throws -> ExactRecordPrecondition?
+}
+
+extension CloudExactRecordReading {
+    public func releasedReservationLock(for _: ResourceKey, in _: AuthoritativeWorkspaceZone) async throws -> ExactRecordPrecondition? { nil }
 }
 
 /// Organization-approved, bounded maintenance policy. There is deliberately

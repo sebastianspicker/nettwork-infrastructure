@@ -16,7 +16,7 @@ public struct DisconnectTopologyCommand: Codable, Hashable, Sendable {
     public init(operationID: ObjectID = .init(), cableID: ObjectID, deletedAt: Date = .now) {
         self.operationID = operationID
         self.cableID = cableID
-        self.deletedAt = deletedAt
+        self.deletedAt = deletedAt.canonicalPayloadTimestamp
     }
 }
 
@@ -67,7 +67,7 @@ public struct RemoveTopologyCommand: Codable, Hashable, Sendable {
     public init(operationID: ObjectID = .init(), deviceID: ObjectID, deletedAt: Date = .now) {
         self.operationID = operationID
         self.deviceID = deviceID
-        self.deletedAt = deletedAt
+        self.deletedAt = deletedAt.canonicalPayloadTimestamp
     }
 }
 

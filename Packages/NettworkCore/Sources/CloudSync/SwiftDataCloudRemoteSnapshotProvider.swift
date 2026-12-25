@@ -8,8 +8,11 @@ import WorkspaceChangeControl
 /// overload below with the actual candidate and therefore never enumerates a
 /// mirror namespace during ordinary validation.
 public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider {
-    private static let maximumRelationClosureKeys = 4_096
-    private static let maximumRelationClosureEdges = 8_192
+    /// Budgets for what a batch pulls in from the mirror. The batch itself is
+    /// bounded by its transport, so its own records are not charged, and a
+    /// large batch may reach as many stored records as it carries.
+    private static func maximumRelationClosureKeys(for candidateCount: Int) -> Int { max(4_096, candidateCount) }
+    private static func maximumRelationClosureEdges(for candidateCount: Int) -> Int { max(8_192, candidateCount * 4) }
     private let persistence: SwiftDataPersistenceStore
     private let extractor: CompositeCloudRemoteReferenceValidator
 
@@ -54,7 +57,7 @@ public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider 
         var keys = try await boundedRelationClosure(candidate: candidate, namespace: namespace, transferIDs: &transferIDs)
         keys.insert(AuthoritativeActivationMutation.bootstrapSentinelResourceKey(for: namespace.workspaceID))
         keys.formUnion(transferIDs.map(Self.sessionKey))
-        guard keys.count <= Self.maximumRelationClosureKeys else {
+        guard keys.subtracting(candidate.map(\.envelope.resourceKey)).count <= Self.maximumRelationClosureKeys(for: candidate.count) else {
             throw CloudRemoteReferenceValidationError.invalidRecords(
                 resourceKeys: Set(candidate.map(\.envelope.resourceKey)), reason: "candidate relation closure exceeds key limit")
         }
@@ -140,6 +143,11 @@ public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider 
     /// expansion is either an exact stored-row fetch, a forward extractor
     /// edge, or a V9 reverse-edge query. If we cannot prove closure within the
     /// budget, the snapshot stays unavailable and validation fails closed.
+    ///
+    /// Work orders come back to the same resources again and again. Orders and
+    /// audit events that are only reached through a resource or its lock are
+    /// loaded, because deletion checks look at them, but not followed further:
+    /// otherwise every batch would walk through the whole history.
     private func boundedRelationClosure(
         candidate: [VerifiedCloudRecord], namespace: PersistenceNamespace,
         transferIDs: inout Set<ObjectID>
@@ -150,19 +158,16 @@ public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider 
         let roots = Set(candidateEnvelopes.keys).subtracting(hidden)
         if roots.isEmpty { return hidden }
         var closure = roots.union(hidden)
-        var frontier = roots
+        var walk = RelationWalk(roots: roots)
         var edgeVisits = 0
-        while !frontier.isEmpty {
-            guard closure.count <= Self.maximumRelationClosureKeys else {
+        while !walk.frontier.isEmpty {
+            guard closure.subtracting(candidateEnvelopes.keys).count <= Self.maximumRelationClosureKeys(for: candidate.count) else {
                 throw CloudRemoteReferenceValidationError.invalidRecords(resourceKeys: roots, reason: "candidate relation closure exceeds key limit")
             }
             let expansion = try await relationExpansion(
-                frontier: frontier, candidateEnvelopes: candidateEnvelopes, namespace: namespace, edgeVisits: edgeVisits, roots: roots,
-                transferIDs: &transferIDs)
+                walk: walk, candidateEnvelopes: candidateEnvelopes, namespace: namespace, edgeVisits: edgeVisits, transferIDs: &transferIDs)
             edgeVisits = expansion.edgeVisits
-            let additions = expansion.edges.subtracting(closure)
-            closure.formUnion(additions)
-            frontier = additions
+            walk.advance(by: expansion, closure: &closure)
         }
         return closure
     }
@@ -216,26 +221,43 @@ public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider 
     }
 
     private func relationExpansion(
-        frontier: Set<ResourceKey>, candidateEnvelopes: [ResourceKey: CloudRecordEnvelope], namespace: PersistenceNamespace, edgeVisits: Int,
-        roots: Set<ResourceKey>,
+        walk: RelationWalk, candidateEnvelopes: [ResourceKey: CloudRecordEnvelope], namespace: PersistenceNamespace, edgeVisits: Int,
         transferIDs: inout Set<ObjectID>
     ) async throws -> RelationExpansion {
-        let stored = try await persistence.storedLocalMirrors(for: frontier, in: namespace)
+        let roots = walk.roots
+        let stored = try await persistence.storedLocalMirrors(for: walk.frontier, in: namespace)
         let storedEnvelopes = Dictionary(uniqueKeysWithValues: stored.map { ($0.resourceKey, mirroredEnvelope($0, namespace: namespace)) })
-        let envelopes = try mergedEnvelopes(storedEnvelopes, candidate: candidateEnvelopes, frontier: frontier)
+        let envelopes = try mergedEnvelopes(storedEnvelopes, candidate: candidateEnvelopes, frontier: walk.frontier)
+        let frontier = walk.frontier.filter { key in envelopes[key].map { walk.follows(key, recordType: $0.recordType) } ?? true }
         let relations = try relationEdges(frontier: frontier, stored: storedEnvelopes, merged: envelopes, transferIDs: &transferIDs)
-        let remainingEdgeBudget = Self.maximumRelationClosureEdges - edgeVisits - relations.forward.count
+        let maximumEdges = Self.maximumRelationClosureEdges(for: candidateEnvelopes.count)
+        let remainingEdgeBudget = maximumEdges - edgeVisits - relations.forward.count
         guard remainingEdgeBudget > 0 else {
             throw CloudRemoteReferenceValidationError.invalidRecords(resourceKeys: roots, reason: "candidate relation closure exceeds edge limit")
         }
-        let reverseTargets = reverseExpansionTargets(frontier: frontier, merged: envelopes).union(relations.logicalDeletionTargets)
-            .union(relations.reverseAnchors)
-        let reverse = try await persistence.mirrorReferenceSources(targeting: reverseTargets, remainingBudget: remainingEdgeBudget, in: namespace)
-        let nextEdgeVisits = edgeVisits + relations.forward.count + reverse.count
-        guard nextEdgeVisits <= Self.maximumRelationClosureEdges else {
+        let targets = reverseExpansionTargets(frontier: frontier, merged: envelopes)
+        let resources = targets.filter { envelopes[$0].map { Self.structuralRecordTypes.contains($0.recordType) } ?? false }
+            .union(relations.logicalDeletionTargets).union(relations.reverseAnchors)
+        let related = try await persistence.mirrorReferenceSources(
+            targeting: targets.subtracting(resources), remainingBudget: remainingEdgeBudget, in: namespace)
+        let visited = edgeVisits + relations.forward.count + related.count
+        let users = try await resourceUsers(resources, remainingBudget: maximumEdges - visited, roots: roots, namespace: namespace)
+        let nextEdgeVisits = visited + users.count
+        guard nextEdgeVisits <= maximumEdges else {
             throw CloudRemoteReferenceValidationError.invalidRecords(resourceKeys: roots, reason: "candidate relation closure exceeds edge limit")
         }
-        return RelationExpansion(edges: relations.forward.union(reverse), edgeVisits: nextEdgeVisits)
+        return RelationExpansion(
+            followed: frontier, edges: relations.forward.union(related), resourceEdges: users.union(relations.lockTargets), edgeVisits: nextEdgeVisits)
+    }
+
+    private func resourceUsers(
+        _ resources: Set<ResourceKey>, remainingBudget: Int, roots: Set<ResourceKey>, namespace: PersistenceNamespace
+    ) async throws -> Set<ResourceKey> {
+        guard !resources.isEmpty else { return [] }
+        guard remainingBudget > 0 else {
+            throw CloudRemoteReferenceValidationError.invalidRecords(resourceKeys: roots, reason: "candidate relation closure exceeds edge limit")
+        }
+        return try await persistence.mirrorReferenceSources(targeting: resources, remainingBudget: remainingBudget, in: namespace)
     }
 
     private func mergedEnvelopes(_ stored: [ResourceKey: CloudRecordEnvelope], candidate: [ResourceKey: CloudRecordEnvelope], frontier: Set<ResourceKey>) throws
@@ -268,9 +290,11 @@ public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider 
     /// to no validator unless that record is deleted (deletions), and following
     /// them would pull in every sibling under a shared parent. Floors referenced
     /// by a floor-plan binding arrive as `reverseAnchors` (one binding per floor).
+    /// Nobody but its own order needs a lock, and that one is named in the lock.
     private func reverseExpansionTargets(frontier: Set<ResourceKey>, merged: [ResourceKey: CloudRecordEnvelope]) -> Set<ResourceKey> {
         frontier.filter { key in
             guard let envelope = merged[key] else { return true }
+            guard envelope.recordType != CloudRecordNaming.reservationLockRecordType else { return false }
             return envelope.isDeleted || !Self.structuralRecordTypes.contains(envelope.recordType)
         }
     }
@@ -279,35 +303,31 @@ public struct SwiftDataCloudRemoteSnapshotProvider: CloudRemoteSnapshotProvider 
         frontier: Set<ResourceKey>, stored: [ResourceKey: CloudRecordEnvelope], merged: [ResourceKey: CloudRecordEnvelope], transferIDs: inout Set<ObjectID>
     ) throws -> RelationEdges {
         var forward = Set<ResourceKey>()
+        var lockTargets = Set<ResourceKey>()
         var logicalDeletionTargets = Set<ResourceKey>()
         var reverseAnchors = Set<ResourceKey>()
         for key in frontier {
             let versions = [stored[key], merged[key]].compactMap { $0 }
             for envelope in versions {
                 let targets = try extractor.referencedResourceKeys(in: envelope)
+                if envelope.recordType == CloudRecordNaming.reservationLockRecordType {
+                    lockTargets.formUnion(targets)
+                    continue
+                }
                 forward.formUnion(targets)
                 if envelope.recordType == CloudRecordNaming.floorPlanAssetBindingRecordType { reverseAnchors.formUnion(targets) }
                 logicalDeletionTargets.formUnion(try extractor.deletedResourceKeys(in: envelope))
                 collectTransferID(from: envelope, into: &transferIDs)
             }
         }
-        return RelationEdges(forward: forward, logicalDeletionTargets: logicalDeletionTargets, reverseAnchors: reverseAnchors)
+        return RelationEdges(
+            forward: forward, lockTargets: lockTargets, logicalDeletionTargets: logicalDeletionTargets, reverseAnchors: reverseAnchors)
     }
 
     private func collectTransferID(from envelope: CloudRecordEnvelope, into transferIDs: inout Set<ObjectID>) {
         if case let .staged(transferID) = envelope.visibility { transferIDs.insert(transferID) }
         guard envelope.recordType == CloudRecordNaming.workspaceRecordType, let commit = activeCommit(envelope.payload) else { return }
         transferIDs.insert(commit.transferID)
-    }
-
-    private struct RelationEdges {
-        let forward: Set<ResourceKey>
-        let logicalDeletionTargets: Set<ResourceKey>
-        let reverseAnchors: Set<ResourceKey>
-    }
-    private struct RelationExpansion {
-        let edges: Set<ResourceKey>
-        let edgeVisits: Int
     }
 
     private func cloudRecordType(for persistedType: String) -> String {

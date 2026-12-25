@@ -17,12 +17,19 @@ struct TemplateEditorSheet: View {
     @State private var notes = ""
     @State private var validationMessage: String?
     @State private var isStaging = false
+    @State private var original: DeviceType
 
     init(route: TemplateEditorRoute, model: TemplateCatalogModel) {
         self.route = route
         self.model = model
-        _draft = State(initialValue: route.initialTemplate())
+        let initial = route.initialTemplate()
+        _draft = State(initialValue: initial)
+        _original = State(initialValue: initial)
         _title = State(initialValue: route.title)
+    }
+
+    private var isDirty: Bool {
+        draft != original || title != route.title || !ticketID.isEmpty || !notes.isEmpty
     }
 
     var body: some View {
@@ -32,19 +39,17 @@ struct TemplateEditorSheet: View {
                 title: $title,
                 ticketID: $ticketID,
                 notes: $notes,
-                moduleTemplates: model.moduleTemplates,
+                model: model,
                 validationMessage: validationMessage
             )
             .navigationTitle(route.title)
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
+            .discardableSheet(isDirty: isDirty)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isStaging ? "Staging…" : "Stage request") {
+                    Button(isStaging ? "Staging…" : "Add to work orders") {
                         stageRequest()
                     }
                     .disabled(
@@ -92,15 +97,16 @@ private struct TemplateEditorForm: View {
     @Binding var title: String
     @Binding var ticketID: String
     @Binding var notes: String
-    let moduleTemplates: [ModuleTemplate]
+    let model: TemplateCatalogModel
     let validationMessage: String?
 
     var body: some View {
         Form {
+            TemplateStagingNotice(model: model)
             TemplateRequestSection(title: $title, ticketID: $ticketID, notes: $notes)
             TemplateDetailsSection(draft: $draft)
             TemplatePortsSection(draft: $draft)
-            TemplateModuleSlotsSection(draft: $draft, moduleTemplates: moduleTemplates)
+            TemplateModuleSlotsSection(draft: $draft, moduleTemplates: model.moduleTemplates)
             TemplateCustomFieldsSection(draft: $draft)
             TemplateEditorValidationSection(message: validationMessage)
         }
@@ -149,7 +155,10 @@ private struct TemplatePortsSection: View {
     var body: some View {
         Section("Ports") {
             ForEach($draft.portTemplates) { $port in
-                NavigationLink(port.name.isEmpty ? "Unnamed port" : port.name) { TemplatePortEditor(port: $port) }
+                let name = port.name.isEmpty ? "Unnamed port" : port.name
+                RemovableRow(name: name, remove: { draft.portTemplates.removeAll { $0.id == port.id } }) {
+                    NavigationLink(name) { TemplatePortEditor(port: $port) }
+                }
             }
             .onDelete { draft.portTemplates.remove(atOffsets: $0) }
             Button("Add port", action: addPort)
@@ -169,8 +178,11 @@ private struct TemplateModuleSlotsSection: View {
     var body: some View {
         Section("Module slots") {
             ForEach($draft.moduleSlots) { $slot in
-                NavigationLink(slot.displayName.isEmpty ? "Unnamed module slot" : slot.displayName) {
-                    TemplateModuleSlotEditor(slot: $slot, moduleTemplates: moduleTemplates)
+                let name = slot.displayName.isEmpty ? "Unnamed module slot" : slot.displayName
+                RemovableRow(name: name, remove: { draft.moduleSlots.removeAll { $0.key == slot.key } }) {
+                    NavigationLink(name) {
+                        TemplateModuleSlotEditor(slot: $slot, moduleTemplates: moduleTemplates)
+                    }
                 }
             }
             .onDelete { draft.moduleSlots.remove(atOffsets: $0) }
@@ -179,7 +191,7 @@ private struct TemplateModuleSlotsSection: View {
     }
 
     private func addSlot() {
-        let index = draft.moduleSlots.count + 1
+        let index = TemplateKeys.unusedSuffix(prefix: "slot_", existing: draft.moduleSlots.map(\.key))
         draft.moduleSlots.append(
             ModuleSlotTemplate(
                 key: "slot_\(index)",
@@ -196,8 +208,11 @@ private struct TemplateCustomFieldsSection: View {
     var body: some View {
         Section("Custom field schemas") {
             ForEach($draft.customFieldSchemas) { $schema in
-                NavigationLink(schema.displayName.isEmpty ? schema.key : schema.displayName) {
-                    TemplateCustomFieldSchemaEditor(schema: $schema, values: $draft.customFields)
+                let name = schema.displayName.isEmpty ? schema.key : schema.displayName
+                RemovableRow(name: name, remove: { draft.customFieldSchemas.removeAll { $0.key == schema.key } }) {
+                    NavigationLink(name) {
+                        TemplateCustomFieldSchemaEditor(schema: $schema, values: $draft.customFields)
+                    }
                 }
             }
             .onDelete { draft.customFieldSchemas.remove(atOffsets: $0) }
@@ -214,7 +229,7 @@ private struct TemplateCustomFieldsSection: View {
     }
 
     private func addSchema() {
-        let index = draft.customFieldSchemas.count + 1
+        let index = TemplateKeys.unusedSuffix(prefix: "field_", existing: draft.customFieldSchemas.map(\.key))
         draft.customFieldSchemas.append(CustomFieldSchema(key: "field_\(index)", displayName: "Field \(index)", kind: .text))
     }
 }

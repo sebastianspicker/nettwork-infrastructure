@@ -49,7 +49,6 @@ struct InventoryFilterSheet: View {
                     .accessibilityIdentifier("\(identifierPrefix).clear-filters")
                 }
             }
-            .formStyle(.grouped)
             .navigationTitle("Filter inventory")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

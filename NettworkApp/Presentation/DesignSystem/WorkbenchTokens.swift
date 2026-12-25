@@ -20,82 +20,19 @@ enum NettworkSpacing {
     #endif
 }
 
-enum NettworkDensity: Sendable {
-    case compact
-    case standard
-    case spacious
-
-    var itemSpacing: CGFloat {
-        switch self {
-        case .compact: NettworkSpacing.small
-        case .standard: NettworkSpacing.standard
-        case .spacious: NettworkSpacing.medium
-        }
-    }
-
-    var panePadding: CGFloat {
-        switch self {
-        case .compact: NettworkSpacing.standard
-        case .standard: NettworkSpacing.medium
-        case .spacious: NettworkSpacing.large
-        }
-    }
+enum NettworkRadius {
+    /// Label tags and other small marks.
+    static let tag: CGFloat = 4
+    /// Drawn hardware such as racks.
+    static let hardware: CGFloat = 4
+    /// Notices, sections and canvases.
+    static let panel: CGFloat = 12
 }
 
 enum NettworkTypography {
-    static let metric = Font.title3.weight(.semibold).monospacedDigit()
-    static let metricDetail = Font.subheadline.monospacedDigit()
     static let identifier = Font.system(.body, design: .monospaced)
     static let compactIdentifier = Font.system(.footnote, design: .monospaced)
     static let inspectorLabel = Font.caption.weight(.medium)
-}
-
-enum NettworkPaneStyle: Sendable {
-    case workspace
-    case inspector
-    case elevated
-
-    var cornerRadius: CGFloat {
-        switch self {
-        case .workspace, .inspector: 0
-        case .elevated: 11
-        }
-    }
-}
-
-/// A restrained pane treatment for work areas and inspectors.
-///
-/// Use this for a single task surface, rather than as a generic card wrapper.
-struct NettworkPane<Content: View>: View {
-    private let style: NettworkPaneStyle
-    private let density: NettworkDensity
-    private let content: Content
-
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    init(
-        style: NettworkPaneStyle = .workspace,
-        density: NettworkDensity = .standard,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.style = style
-        self.density = density
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .padding(density.panePadding)
-            .background(Color.nettworkSurface, in: RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(borderOpacity), lineWidth: 1)
-            }
-    }
-
-    private var borderOpacity: Double {
-        colorSchemeContrast == .increased ? 0.32 : 0.12
-    }
 }
 
 extension View {

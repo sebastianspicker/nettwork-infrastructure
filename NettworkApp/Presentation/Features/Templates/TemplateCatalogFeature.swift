@@ -25,19 +25,45 @@ final class TemplateCatalogModel {
     private(set) var moduleTemplates: [ModuleTemplate] = []
     private(set) var detailMessage: String?
     private(set) var lastStagedWorkOrderID: ObjectID?
+    private(set) var impactPhase: TemplateImpactPhase = .loading
+    /// Why the last request from an open sheet was not staged.
+    private(set) var stagingFailure: InventoryPresentationState?
+    var migrationSelection: Set<ObjectID> = [] {
+        didSet {
+            if migrationSelection != oldValue { isCableReviewAcknowledged = false }
+        }
+    }
+    var isCableReviewAcknowledged = false
+    private(set) var migrationDeviceNames: [ObjectID: String] = [:]
+    private let deviceNames: @Sendable ([ObjectID]) async -> [ObjectID: String]
 
     init(
         account: AccountContext,
         policy: TemplateAdministrationPolicy,
         query: any TemplateCatalogQuerying,
         requests: any TemplateChangeRequesting,
-        onStagedWorkOrder: (@MainActor (ObjectID) async -> Void)? = nil
+        onStagedWorkOrder: (@MainActor (ObjectID) async -> Void)? = nil,
+        deviceNames: @escaping @Sendable ([ObjectID]) async -> [ObjectID: String] = { _ in [:] }
     ) {
         self.account = account
         self.policy = policy
         self.query = query
         self.requests = requests
         self.onStagedWorkOrder = onStagedWorkOrder
+        self.deviceNames = deviceNames
+    }
+
+    func beginMigrationReview(of plans: [DeviceTemplateMigrationPlan]) async {
+        let ids = plans.map(\.deviceID)
+        migrationSelection = Set(ids)
+        isCableReviewAcknowledged = false
+        migrationDeviceNames = await deviceNames(ids)
+    }
+
+    func resetStagingFailure() {
+        guard let failure = stagingFailure else { return }
+        stagingFailure = nil
+        if state == failure { state = items.isEmpty ? .empty : .ready }
     }
 
     var canRequestChanges: Bool {
@@ -47,8 +73,8 @@ final class TemplateCatalogModel {
 
     var permissionMessage: String {
         switch policy {
-        case .allowed: "Authorized template administrators can stage work-order requests."
-        case .readOnly: "Your role can review templates, but cannot stage template changes."
+        case .allowed: "You can plan template changes."
+        case .readOnly: "Only administrators can change templates."
         case .denied(let reason): reason
         }
     }
@@ -79,6 +105,7 @@ final class TemplateCatalogModel {
         let generation = detailGeneration
         selectedTemplate = nil
         impacts = []
+        impactPhase = .loading
         migrationPlans = []
         detailMessage = nil
 
@@ -91,10 +118,12 @@ final class TemplateCatalogModel {
         guard publishDetail(await templateResult, generation: generation, message: { $0.localizedDescription }, update: { selectedTemplate = $0 }) else {
             return
         }
-        guard publishDetail(await impactResult, generation: generation, message: { _ in "Migration impact could not be loaded." }, update: { impacts = $0 })
+        let loadedImpacts = await impactResult
+        guard publishDetail(loadedImpacts, generation: generation, message: { _ in "Migration impact could not be loaded." }, update: { impacts = $0 })
         else {
             return
         }
+        if case .success = loadedImpacts { impactPhase = .loaded } else { impactPhase = .failed }
         _ = publishDetail(await planResult, generation: generation, message: { $0.localizedDescription }, update: { migrationPlans = $0 })
     }
 
@@ -125,44 +154,48 @@ final class TemplateCatalogModel {
 
     @discardableResult
     func stage(_ request: TemplateChangeRequest) async -> ObjectID? {
-        guard canRequestChanges else {
-            state = .permissionDenied(permissionMessage)
-            return nil
-        }
-
-        do {
-            let workOrderID = try await requests.stage(request, in: account.namespace)
-            lastStagedWorkOrderID = workOrderID
-            state = .pending("Template change is staged for policy and audit review.")
-            await onStagedWorkOrder?(workOrderID)
-            return workOrderID
-        } catch is CancellationError {
-            return nil
-        } catch {
-            state = StagingFailurePresentation.state(
-                for: error, conflictMessage: "The template request conflicts with the current catalog version.")
-            return nil
-        }
+        await stage(
+            pending: "Added to Work Orders. The template does not change until it is completed.",
+            conflict: "The template request conflicts with the current catalog version."
+        ) { try await self.requests.stage(request, in: self.account.namespace) }
     }
 
     @discardableResult
     func stage(_ request: ModuleTemplateChangeRequest) async -> ObjectID? {
+        await stage(
+            pending: "Added to Work Orders. The module does not change until it is completed.",
+            conflict: "The module template request conflicts with the current catalog version."
+        ) { try await self.requests.stage(request, in: self.account.namespace) }
+    }
+
+    private func stage(pending: String, conflict: String, _ send: () async throws -> ObjectID) async -> ObjectID? {
+        stagingFailure = nil
         guard canRequestChanges else {
-            state = .permissionDenied(permissionMessage)
+            fail(.permissionDenied(permissionMessage))
             return nil
         }
         do {
-            let workOrderID = try await requests.stage(request, in: account.namespace)
+            let workOrderID = try await send()
             lastStagedWorkOrderID = workOrderID
-            state = .pending("Module template change is staged for policy and audit review.")
+            state = .pending(pending)
             await onStagedWorkOrder?(workOrderID)
             return workOrderID
         } catch is CancellationError {
             return nil
         } catch {
-            state = StagingFailurePresentation.state(
-                for: error, conflictMessage: "The module template request conflicts with the current catalog version.")
+            fail(StagingFailurePresentation.state(for: error, conflictMessage: conflict))
             return nil
         }
     }
+
+    private func fail(_ failure: InventoryPresentationState) {
+        state = failure
+        stagingFailure = failure
+    }
+}
+
+enum TemplateImpactPhase: Equatable {
+    case loading
+    case loaded
+    case failed
 }

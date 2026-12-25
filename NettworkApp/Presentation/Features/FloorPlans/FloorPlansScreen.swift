@@ -1,5 +1,4 @@
 import ContentSafety
-import CoreGraphics
 import FeatureContracts
 import NetworkModel
 import Observation
@@ -22,16 +21,13 @@ struct FloorPlansScreen: View {
     let objectDestination: (@MainActor (ObjectID) -> AnyView)?
     let inventory: InventoryExploreModel?
     let statusAnnouncer: any AccessibilityStatusAnnouncing
-    @State private var zoom = 1.0
-    @State private var offset = CGSize.zero
-    @GestureState private var liveMagnification = 1.0
-    @GestureState private var panTranslation = CGSize.zero
     @State private var showAccessibleList = false
     @State var newObjectID = ""
     @State var isAttachmentImporterPresented = false
     @State var selectedAnchorObject: InventorySearchResult?
     @State private var showObjectPicker = false
     @State private var pendingAnchorRemoval: FloorPlanAnchor?
+    @State private var pendingAnchorMove: FloorPlanPendingMove?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -59,79 +55,82 @@ struct FloorPlansScreen: View {
 
     var body: some View {
         @Bindable var model = model
-        VStack(spacing: 0) {
-            NettworkPageHeader(
-                "Floor plans",
-                subtitle: "Review the sanitized plan, locate infrastructure, and stage anchored changes for approval.",
-                systemImage: "map"
-            )
-            .padding(.horizontal, NettworkSpacing.medium)
-            controls(model: $model)
-            floorPlanCanvas(model: $model)
-        }
-        .navigationTitle("Floor Plans")
-        .task {
-            guard let context = previewAuthorization?() else { return }
-            await model.loadPersistedFloorPlan(authorization: context)
-        }
-        .sheet(isPresented: $showAccessibleList) {
-            FloorPlanAnchorList(
-                model: model,
-                authorization: authorization,
-                objectDestination: objectDestination,
-                onDone: { showAccessibleList = false }
-            )
-        }
-        .sheet(isPresented: $showObjectPicker) {
-            if let inventory {
-                FloorPlanObjectPicker(model: inventory) { result in
-                    selectedAnchorObject = result
-                    showObjectPicker = false
+        planAndControls(model: $model)
+            .navigationTitle("Floor Plans")
+            .task {
+                guard let context = previewAuthorization?() else { return }
+                await model.loadPersistedFloorPlan(authorization: context)
+            }
+            .refreshesWithWorkspace {
+                // A plan being imported or a marker being moved is unsaved work; the next visit loads the rest.
+                guard model.canBeginAttachmentImport, pendingAnchorMove == nil, let context = previewAuthorization?() else { return }
+                await model.loadPersistedFloorPlan(authorization: context)
+            }
+            .sheet(isPresented: $showAccessibleList) {
+                FloorPlanAnchorList(
+                    model: model,
+                    authorization: authorization,
+                    objectDestination: objectDestination,
+                    onDone: { showAccessibleList = false },
+                    remove: removeAnchor
+                )
+            }
+            .sheet(isPresented: $showObjectPicker) {
+                if let inventory {
+                    FloorPlanObjectPicker(model: inventory) { result in
+                        selectedAnchorObject = result
+                        showObjectPicker = false
+                    }
                 }
             }
-        }
-        .floorPlanAnchorRemovalDialog(
-            anchor: $pendingAnchorRemoval,
-            label: { model.labels[$0.objectID] ?? $0.objectID.description },
-            remove: removeAnchor
-        )
-        .fileImporter(
-            isPresented: $isAttachmentImporterPresented,
-            allowedContentTypes: PickedContentSources.pickerTypes(for: .floorPlan),
-            allowsMultipleSelection: false,
-            onCompletion: selectAttachmentForImport
-        )
-        .onChange(of: model.attachmentState) { _, state in
-            statusAnnouncer.announce(floorPlanAttachmentStatus(state))
-        }
-        .onChange(of: model.assetActionError) { _, error in
-            if let error { statusAnnouncer.announce(error) }
-        }
-        .onChange(of: model.anchorActionError) { _, error in
-            if let error { statusAnnouncer.announce(error) }
+            .floorPlanAnchorRemovalDialog(
+                anchor: $pendingAnchorRemoval,
+                label: model.label,
+                remove: removeAnchor
+            )
+            .confirmationDialog("Move this anchor?", isPresented: isConfirmingMove, titleVisibility: .visible, presenting: pendingAnchorMove) { move in
+                Button("Plan move") { moveAnchor(move) }
+            } message: { move in
+                Text("Adds a work order that moves the marker for \(model.label(for: move.anchor)). The plan changes when it is completed.")
+            }
+            .fileImporter(
+                isPresented: $isAttachmentImporterPresented,
+                allowedContentTypes: PickedContentSources.pickerTypes(for: .floorPlan),
+                allowsMultipleSelection: false,
+                onCompletion: selectAttachmentForImport
+            )
+            .onChange(of: model.attachmentState) { _, state in
+                statusAnnouncer.announce(floorPlanAttachmentStatus(state))
+            }
+            .onChange(of: model.assetActionError) { _, error in
+                if let error { statusAnnouncer.announce(error) }
+            }
+            .onChange(of: model.anchorActionError) { _, error in
+                if let error { statusAnnouncer.announce(error) }
+            }
+    }
+
+    private func planAndControls(model: Bindable<FloorPlanViewModel>) -> some View {
+        let plan = model.wrappedValue
+        return ScrollView {
+            VStack(spacing: NettworkSpacing.standard) {
+                NettworkPageHeader("Floor plans", subtitle: "See where devices and outlets are on this floor.", systemImage: "map")
+                    .padding(.horizontal, NettworkSpacing.medium)
+                FloorPlanCanvas(
+                    previewState: plan.previewState, anchors: plan.filteredAnchors, label: plan.label,
+                    pendingMove: $pendingAnchorMove, isBusy: plan.isAnchorActionInFlight
+                ) { pendingAnchorRemoval = $0 }
+                // The plan keeps most of the window; the controls below it scroll into view.
+                .containerRelativeFrame(.vertical) { height, _ in max(320, height * 0.62) }
+                .padding(.horizontal)
+                controls(model: model)
+            }
+            .padding(.bottom)
         }
     }
 
-    private func floorPlanCanvas(model: Bindable<FloorPlanViewModel>) -> some View {
-        GeometryReader { proxy in
-            let plan = FloorPlanCanvasLayout.imageRect(imageSize: renderedImageSize, in: proxy.size)
-            ZStack {
-                floorPlanPreview
-                    .contentShape(Rectangle())
-                    .gesture(canvasPanGesture)
-                ForEach(model.wrappedValue.filteredAnchors) { anchor in
-                    anchorMarker(anchor, in: plan, model: model)
-                }
-            }
-            .coordinateSpace(name: "floorPlanCanvas")
-            .scaleEffect(CGFloat(zoom * liveMagnification))
-            .offset(canvasOffset)
-            .gesture(canvasMagnificationGesture)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Floor plan canvas")
-            .accessibilityHint("Use the accessible anchor list for a text alternative.")
-        }
-        .padding()
+    private var isConfirmingMove: Binding<Bool> {
+        Binding(get: { pendingAnchorMove != nil }, set: { if !$0 { pendingAnchorMove = nil } })
     }
 
     @ViewBuilder private func controls(model: Bindable<FloorPlanViewModel>) -> some View {
@@ -148,13 +147,21 @@ struct FloorPlansScreen: View {
                 .buttonStyle(.bordered)
                 .keyboardShortcut("l", modifiers: [.command])
                 .accessibilityIdentifier("floor-plan.accessible-list")
-                Button("Reset view", action: resetCanvas)
-                    .buttonStyle(.bordered)
-                    .disabled(zoom == 1 && offset == .zero)
-                    .accessibilityIdentifier("floor-plan.reset-view")
+                Button {
+                    requestAttachmentImport()
+                } label: {
+                    Label("Import floor plan", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .disabled(
+                    (importSource == nil && pickedContent == nil)
+                        || attachmentAuthorization == nil
+                        || previewAuthorization == nil
+                        || !model.wrappedValue.canBeginAttachmentImport
+                )
+                .accessibilityIdentifier("floor-plan.import")
             }
             .padding([.horizontal, .top])
-            layerControls(model: model)
             anchorControls(model: model)
             attachmentStatus
             if let error = model.wrappedValue.anchorActionError {
@@ -166,55 +173,18 @@ struct FloorPlansScreen: View {
             }
             if !model.wrappedValue.pendingAnchorWorkOrderIDs.isEmpty {
                 Label(
-                    "\(model.wrappedValue.pendingAnchorWorkOrderIDs.count) anchor change work order(s) staged. "
-                        + "Complete them in Work Orders, then synchronize to update this plan.",
+                    "Changes waiting in Work Orders: \(model.wrappedValue.pendingAnchorWorkOrderIDs.count). The plan updates when they are completed.",
                     systemImage: "clock.badge.exclamationmark"
                 )
                 .font(.footnote)
                 .foregroundStyle(NettworkStatusRole.pending.color)
                 .padding(.horizontal)
                 .accessibilityStatus(
-                    "\(model.wrappedValue.pendingAnchorWorkOrderIDs.count) anchor change work orders staged and pending completion.",
+                    "\(model.wrappedValue.pendingAnchorWorkOrderIDs.count) marker changes are waiting in Work Orders.",
                     identifier: "floor-plan.pending-anchor-work"
                 )
             }
         }
-    }
-
-    @ViewBuilder
-    private func layerControls(model: Bindable<FloorPlanViewModel>) -> some View {
-        adaptiveControlLayout {
-            ForEach(FloorPlanLayer.allCases) { layer in
-                Toggle(
-                    layer.rawValue.capitalized,
-                    isOn: Binding(
-                        get: { model.wrappedValue.visibleLayers.contains(layer) },
-                        set: { enabled in
-                            if enabled {
-                                model.wrappedValue.visibleLayers.insert(layer)
-                            } else {
-                                model.wrappedValue.visibleLayers.remove(layer)
-                            }
-                        }
-                    )
-                )
-                .toggleStyle(.button)
-            }
-            Button {
-                requestAttachmentImport()
-            } label: {
-                Label("Import attachment", systemImage: "square.and.arrow.down")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(
-                (importSource == nil && pickedContent == nil)
-                    || attachmentAuthorization == nil
-                    || previewAuthorization == nil
-                    || !model.wrappedValue.canBeginAttachmentImport
-            )
-            .accessibilityIdentifier("floor-plan.import")
-        }
-        .padding(.horizontal)
     }
 
     private func anchorControls(model: Bindable<FloorPlanViewModel>) -> some View {
@@ -244,111 +214,9 @@ struct FloorPlansScreen: View {
         )
     }
 
-    private var renderedImageSize: CGSize? {
-        guard case .rendered(let preview) = model.previewState else { return nil }
-        return CGSize(width: preview.image.width, height: preview.image.height)
-    }
-
-    @ViewBuilder private var floorPlanPreview: some View {
-        switch model.previewState {
-        case .idle:
-            previewPlaceholder(
-                "Sanitized floor plan",
-                systemImage: "map",
-                description: "Import an attachment to display its sanitized floor plan preview."
-            )
-        case .loading:
-            previewPlaceholder(
-                "Rendering sanitized floor plan",
-                systemImage: "photo",
-                description: "The sanitized preview is loading."
-            )
-            .overlay { ProgressView("Rendering sanitized floor plan") }
-        case .rendered(let preview):
-            Image(decorative: preview.image, scale: 1, orientation: .up)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.quaternary)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .accessibilityLabel(preview.accessibilityDescription)
-        case .cancelled:
-            previewPlaceholder(
-                "Sanitized floor plan rendering cancelled",
-                systemImage: "xmark.circle",
-                description: "The preview was not retained. Import the attachment again to retry."
-            )
-        case .failed:
-            previewPlaceholder(
-                "Unable to render sanitized floor plan",
-                systemImage: "exclamationmark.triangle",
-                description: "The attachment remains staged until you clean it up. Anchor locations remain available in the Anchor list."
-            )
-        }
-    }
-
-    private func previewPlaceholder(_ title: String, systemImage: String, description: String) -> some View {
-        RoundedRectangle(cornerRadius: 16)
-            .fill(.quaternary)
-            .overlay {
-                ContentUnavailableView(title, systemImage: systemImage, description: Text(description))
-            }
-            .accessibilityLabel(description)
-    }
-
-    private func anchorMarker(_ anchor: FloorPlanAnchor, in plan: CGRect, model: Bindable<FloorPlanViewModel>) -> some View {
-        let label = model.wrappedValue.labels[anchor.objectID] ?? anchor.objectID.description
-        return NavigationLink(value: AppRoute.object(anchor.objectID.rawValue)) {
-            Label(label, systemImage: "mappin.circle.fill")
-                .labelStyle(.iconOnly)
-                .font(.title2)
-        }
-        .position(x: plan.minX + CGFloat(anchor.x) * plan.width, y: plan.minY + CGFloat(anchor.y) * plan.height)
-        .accessibilityLabel("Anchor \(label), \(Int(anchor.x * 100)) percent across, \(Int(anchor.y * 100)) percent down")
-        .accessibilityIdentifier("floor-plan.anchor.\(anchor.id)")
-        .gesture(
-            DragGesture(coordinateSpace: .named("floorPlanCanvas")).onEnded { value in
-                guard !model.wrappedValue.isAnchorActionInFlight else { return }
-                let point = CGPoint(x: value.location.x - plan.minX, y: value.location.y - plan.minY)
-                Task { await model.wrappedValue.move(anchor: anchor, to: point, in: plan.size, authorization: authorization) }
-            }
-        )
-        .contextMenu {
-            Button("Remove anchor", role: .destructive) {
-                pendingAnchorRemoval = anchor
-            }
-            .disabled(model.wrappedValue.isAnchorActionInFlight)
-            .accessibilityIdentifier("floor-plan.remove-anchor.\(anchor.id)")
-        }
-    }
-
     private var adaptiveControlLayout: AnyLayout {
         dynamicTypeSize.isAccessibilitySize || horizontalSizeClass == .compact
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: NettworkSpacing.small))
             : AnyLayout(HStackLayout(spacing: NettworkSpacing.small))
-    }
-
-    private var canvasOffset: CGSize {
-        CGSize(width: offset.width + panTranslation.width, height: offset.height + panTranslation.height)
-    }
-
-    private func resetCanvas() {
-        zoom = 1
-        offset = .zero
-    }
-
-    private var canvasPanGesture: some Gesture {
-        DragGesture()
-            .updating($panTranslation) { value, state, _ in state = value.translation }
-            .onEnded { value in
-                offset.width += value.translation.width
-                offset.height += value.translation.height
-            }
-    }
-
-    private var canvasMagnificationGesture: some Gesture {
-        MagnifyGesture()
-            .updating($liveMagnification) { value, state, _ in state = Double(value.magnification) }
-            .onEnded { value in zoom = min(max(zoom * Double(value.magnification), 1), 4) }
     }
 }

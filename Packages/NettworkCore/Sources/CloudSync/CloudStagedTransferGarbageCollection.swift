@@ -333,17 +333,13 @@ public actor CloudStagedTransferGarbageCollector {
     }
 
     private func operationID(transferID: ObjectID, page: Int, memberRecordNames: [String]) -> ObjectID {
-        let pageDigest = SHA256.hash(data: Data(memberRecordNames.sorted().joined(separator: "\u{1F}").utf8)).map { String(format: "%02x", $0) }.joined()
-        let hex = SHA256.hash(data: Data("nettwork.staged-transfer-gc.v1:\(transferID.description):\(page):\(pageDigest)".utf8)).map {
-            String(format: "%02x", $0)
-        }.joined()
+        let pageDigest = SHA256.hash(data: Data(memberRecordNames.sorted().joined(separator: "\u{1F}").utf8)).lowercaseHexadecimal
+        let hex = SHA256.hash(data: Data("nettwork.staged-transfer-gc.v1:\(transferID.description):\(page):\(pageDigest)".utf8)).lowercaseHexadecimal
         return deterministicObjectID(from: hex)
     }
 
     private func witnessOperationID(for workspaceID: ObjectID) -> ObjectID {
-        let hex = SHA256.hash(data: Data("nettwork.staged-transfer-gc.server-time-witness.v1:\(workspaceID.description)".utf8)).map {
-            String(format: "%02x", $0)
-        }.joined()
+        let hex = SHA256.hash(data: Data("nettwork.staged-transfer-gc.server-time-witness.v1:\(workspaceID.description)".utf8)).lowercaseHexadecimal
         return deterministicObjectID(from: hex)
     }
 

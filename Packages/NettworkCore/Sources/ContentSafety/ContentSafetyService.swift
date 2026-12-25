@@ -114,7 +114,7 @@ public struct ContentSafetyService: Sendable {
         let metadata = SanitizedAttachmentStagingMetadata(
             purpose: purpose, contentType: raster.outputType,
             byteCount: raster.bytes.count,
-            contentSHA256: SHA256.hash(data: raster.bytes).map { String(format: "%02x", $0) }.joined(),
+            contentSHA256: SHA256.hash(data: raster.bytes).lowercaseHexadecimal,
             domainSeparatedSHA256: digest)
         let lease = try await staging.stage(raster.bytes, metadata: metadata, namespace: namespace)
         do {
@@ -142,7 +142,7 @@ public struct ContentSafetyService: Sendable {
 
     public static func digest(for bytes: Data, purpose: ContentPurpose) -> String {
         let domain = Data("netzwerkdoku.content-safety.sanitized.v1\0\(purpose.rawValue)\0".utf8)
-        return SHA256.hash(data: domain + bytes).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: domain + bytes).lowercaseHexadecimal
     }
 
     private func validateAuthorization(_ authorization: AuthorizedOperationContext) async throws {

@@ -10,8 +10,7 @@ import WorkspaceChangeControl
 /// - `applyVerifiedMirrorBatch` (sync apply, outbox echo, imports, visibility
 ///   and sync-state batches) always stamps the maintenance marker's
 ///   `updatedAt` via `maintainMirrorIndexes`, and inserts change the count;
-/// - `repairMirrorMaintenanceIndexes` stamps the same marker;
-/// - `rebuildMirror` deletes the rows (count) and the visibility state.
+/// - `repairMirrorMaintenanceIndexes` stamps the same marker.
 /// No other code path writes `LocalRecordMirror` or the visibility state.
 public struct LocalMirrorRevision: Hashable, Sendable {
     public let mirrorRowCount: Int

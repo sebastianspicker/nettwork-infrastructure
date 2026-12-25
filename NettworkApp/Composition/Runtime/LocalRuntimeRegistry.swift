@@ -30,7 +30,11 @@ enum LocalRuntimeRegistry {
     static func resources(for layout: LocalRuntimeLayout) throws -> LocalRuntimeResources {
         if let cached = resourcesByRoot[layout.root] { return cached }
         try layout.prepareRoot()
-        let identity = try LocalWorkspaceIdentity.loadOrCreate(in: layout.identityDirectory)
+        // Beside existing data a new identity would open an empty workspace and hide the old one.
+        let identity =
+            layout.containsWorkspaceData()
+            ? try LocalWorkspaceIdentity.load(from: layout.identityDirectory)
+            : try LocalWorkspaceIdentity.loadOrCreate(in: layout.identityDirectory)
         try layout.prepareWorkspace(identity.workspaceID)
         // The mirror must never attach to SwiftData's own CloudKit sync.
         let container = try NettworkPersistenceContainerFactory.make(

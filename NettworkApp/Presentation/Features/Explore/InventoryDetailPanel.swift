@@ -1,4 +1,5 @@
 import FeatureContracts
+import NetworkModel
 import SwiftUI
 
 struct InventoryDetailPanel: View {
@@ -7,7 +8,7 @@ struct InventoryDetailPanel: View {
     var body: some View {
         Group {
             if let details = model.selectedDetails {
-                InventoryObjectSummary(details: details)
+                InventoryObjectSummary(details: details, showsLinks: true)
                     .navigationTitle(details.result.title)
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
@@ -21,10 +22,10 @@ struct InventoryDetailPanel: View {
                             .accessibilityIdentifier("inventory.favorite-toggle")
                         }
                     }
-            } else if model.state == .loading {
+            } else if model.selectionState == .loading {
                 NettworkLoadingState("Loading object…")
             } else {
-                WorkbenchSelectionGuidance(state: model.state, title: "Select an object")
+                WorkbenchSelectionGuidance(state: model.selectionState, title: "Select an object")
             }
         }
         .accessibilityIdentifier("inventory.detail")
@@ -33,6 +34,8 @@ struct InventoryDetailPanel: View {
 
 struct InventoryObjectSummary: View {
     let details: InventoryObjectDetails
+    /// Links to the trace and rack views. The workbench has tabs for them instead.
+    var showsLinks = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -45,6 +48,7 @@ struct InventoryObjectSummary: View {
         ScrollView {
             VStack(alignment: .leading, spacing: NettworkSpacing.large) {
                 identity
+                if showsLinks { links }
                 notices
                 LazyVGrid(columns: columns(for: width), alignment: .leading, spacing: NettworkSpacing.medium) {
                     summarySection("Location", symbol: "building.2", values: details.containment)
@@ -102,12 +106,36 @@ struct InventoryObjectSummary: View {
     }
 
     @ViewBuilder
+    private var links: some View {
+        let id = details.result.id
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: NettworkSpacing.standard) { linkButtons(id) }
+            VStack(alignment: .leading, spacing: NettworkSpacing.standard) { linkButtons(id) }
+        }
+        .controlSize(.large)
+    }
+
+    @ViewBuilder
+    private func linkButtons(_ id: ObjectID) -> some View {
+        if details.result.kind == .port {
+            NavigationLink(value: AppRoute.trace(id)) { Label("Follow the cable", systemImage: "arrow.triangle.branch") }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("inventory.open-trace")
+        }
+        if [.port, .device, .rack, .cable].contains(details.result.kind) {
+            NavigationLink(value: AppRoute.rack(id)) { Label("Show in rack", systemImage: "server.rack") }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("inventory.open-rack")
+        }
+    }
+
+    @ViewBuilder
     private var notices: some View {
         if let pending = details.pendingSummary {
-            NettworkNotice("Pending change", message: pending, style: .warning)
+            NettworkNotice("Pending change", message: pending, style: .pending)
         }
         if let reservation = details.reservationSummary {
-            NettworkNotice("Reserved for work", message: reservation)
+            NettworkNotice("Reserved for work", message: reservation, style: .reserved)
         }
     }
 

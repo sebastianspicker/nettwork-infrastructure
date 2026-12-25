@@ -12,19 +12,26 @@ final class WorkspaceAdministrationViewModel {
     private(set) var lastInvitation: WorkspaceInviteReceipt?
     private(set) var isPerformingAction = false
     private(set) var errorMessage: String?
+    /// Why there is no membership to show; nil while it is still loading.
+    private(set) var loadFailure: String?
+    /// False for a workspace that lives only on this device.
+    let offersSharing: Bool
 
     private let service: any WorkspaceAdministrationService
 
-    init(service: any WorkspaceAdministrationService) {
+    init(service: any WorkspaceAdministrationService, offersSharing: Bool = true) {
         self.service = service
+        self.offersSharing = offersSharing
     }
 
     func refresh() async {
+        loadFailure = nil
         do {
             status = try await service.participantStatus()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+            if status == nil { loadFailure = error.localizedDescription }
         }
     }
 
@@ -60,6 +67,7 @@ final class WorkspaceAdministrationViewModel {
         } receive: { [weak self] (_: Void) in
             self?.status = nil
             self?.lastInvitation = nil
+            self?.loadFailure = "The workspace share was revoked and this workspace session is closed."
         }
     }
 
@@ -122,9 +130,17 @@ struct AdministrationScreen: View {
                 )
             }
             participantSection
-            inviteSection
-            acceptSection
-            revocationSection
+            if model.offersSharing {
+                inviteSection
+                acceptSection
+                revocationSection
+            } else {
+                Section("Sharing") {
+                    Text("This workspace lives only on this device and cannot be shared.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .navigationTitle("Administration")
         .task { await model.refresh() }
@@ -148,9 +164,9 @@ struct AdministrationScreen: View {
             if let status = model.status {
                 LabeledContent("Workspace", value: status.workspaceName)
                 LabeledContent("Account", value: status.participantRecordName)
-                LabeledContent("Role", value: status.role?.rawValue ?? "Pending new workspace activation")
-                LabeledContent("Permission", value: status.permission.rawValue)
-                LabeledContent("Share", value: status.shareRecordName ?? "Owner workspace")
+                LabeledContent("Role", value: status.role?.displayName ?? "Pending new workspace activation")
+                LabeledContent("Permission", value: status.permission.displayName)
+                LabeledContent("Share", value: status.shareRecordName ?? "Not shared")
                 Label(
                     status.membershipIsVerified ? "Membership verified" : "Membership needs verification",
                     systemImage: status.membershipIsVerified ? "checkmark.shield" : "exclamationmark.shield"
@@ -159,6 +175,10 @@ struct AdministrationScreen: View {
                 Text(status.disclosure)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            } else if let failure = model.loadFailure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                Button("Retry") { Task { await model.refresh() } }
+                    .accessibilityIdentifier("administration.retry")
             } else {
                 NettworkLoadingState("Loading workspace membership")
             }
@@ -228,6 +248,26 @@ struct AdministrationScreen: View {
             Text("Revocation requires the verified workspace owner and administrator session.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private extension OfficialClientRole {
+    var displayName: String {
+        switch self {
+        case .viewer: "Viewer"
+        case .technician: "Technician"
+        case .administrator: "Administrator"
+        }
+    }
+}
+
+private extension WorkspaceSharePermission {
+    var displayName: String {
+        switch self {
+        case .readOnly: "Read only"
+        case .readWrite: "Read and write"
+        case .owner: "Owner"
         }
     }
 }

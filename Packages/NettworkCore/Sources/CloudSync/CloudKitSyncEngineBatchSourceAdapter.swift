@@ -227,9 +227,7 @@
         private func collect(_ changes: CKSyncEngine.Event.FetchedRecordZoneChanges) async {
             guard activeFetch?.failure == nil else { return }
             do {
-                for modification in changes.modifications {
-                    try await collect(modification.record)
-                }
+                try await collect(changes.modifications.map(\.record))
                 for deletion in changes.deletions {
                     try await collect(deletion)
                 }
@@ -240,7 +238,16 @@
             }
         }
 
-        private func collect(_ record: CKRecord) async throws {
+        /// Identities are stored before the envelopes join the batch, in one transaction for the whole event.
+        private func collect(_ records: [CKRecord]) async throws {
+            guard !records.isEmpty else { return }
+            let fetched = try records.map { try fetchedRecord(from: $0) }
+            try await identityIndex.store(fetched.map(\.identity), in: namespace, maximumEntries: maximumRecordNameIdentities)
+            try throwIfActiveFetchFailed()
+            for record in fetched { try append(record.envelope) }
+        }
+
+        private func fetchedRecord(from record: CKRecord) throws -> (envelope: CloudRecordEnvelope, identity: CloudRecordNameIdentity) {
             guard record.recordID.zoneID == zoneID else {
                 throw CloudKitSyncEngineBatchSourceError.unexpectedZone(record.recordID.zoneID.zoneName)
             }
@@ -257,25 +264,26 @@
             }
 
             let isDeleted = (record["isDeleted"] as? NSNumber)?.boolValue ?? false
+            guard let visibility = CloudKitFetchedRecordDecoding.visibility(record["visibility"]) else {
+                throw CloudKitSyncEngineBatchSourceError.invalidRemoteIdentity
+            }
             let payload = record["payload"] as? Data ?? Data()
-            let assetSource = try assetSource(from: record, resourceKey: resourceKey, isDeleted: isDeleted)
+            let assetSource = try CloudKitFetchedRecordDecoding.assetSource(from: record, resourceKey: resourceKey, isDeleted: isDeleted)
             let systemFields = try NSKeyedArchiver.archivedData(withRootObject: record, requiringSecureCoding: true)
             try admit(byteCounts: [payload.count, systemFields.count, assetSource?.metadata.byteCount ?? 0])
-            let recordAsset = try assetSource.map { try assetDescriptor(from: $0) }
+            let recordAsset = try assetSource.map { try CloudKitFetchedRecordDecoding.assetDescriptor(from: $0) }
             let schemaVersion = (record["schemaVersion"] as? NSNumber)?.intValue ?? 0
             let changeTag = record.recordChangeTag ?? ""
             let envelope = CloudRecordEnvelope(
                 recordName: recordName, resourceKey: resourceKey,
                 workspaceID: namespace.workspaceID, recordType: record.recordType, schemaVersion: schemaVersion,
-                payload: payload, recordAsset: recordAsset,
+                payload: payload, recordAsset: recordAsset, visibility: visibility,
                 systemFields: systemFields, changeTag: changeTag, isDeleted: isDeleted)
             let identity = CloudRecordNameIdentity(
                 recordName: recordName, resourceKey: resourceKey,
                 recordType: record.recordType, schemaVersion: schemaVersion, systemFields: systemFields,
                 changeTag: changeTag)
-            try await identityIndex.store(identity, in: namespace, maximumEntries: maximumRecordNameIdentities)
-            try throwIfActiveFetchFailed()
-            try append(envelope)
+            return (envelope, identity)
         }
 
         private func collect(_ deletion: CKDatabase.RecordZoneChange.Deletion) async throws {
@@ -294,34 +302,6 @@
                     workspaceID: namespace.workspaceID, recordType: identity.recordType,
                     schemaVersion: identity.schemaVersion, payload: Data(), systemFields: identity.systemFields,
                     changeTag: identity.changeTag, isDeleted: true))
-        }
-
-        /// The metadata field is a compact record-bound capability, not an
-        /// independently fetched object. Its bounded CKAsset bytes are converted
-        /// to immutable transport data only after the declared SHA-256 matches.
-        private struct AssetSource {
-            let metadata: CloudRecordAssetMetadata
-            let url: URL
-        }
-
-        private func assetSource(
-            from record: CKRecord, resourceKey: ResourceKey, isDeleted: Bool
-        ) throws -> AssetSource? {
-            let encodedMetadata = record[CloudKitProductionBoundary.assetMetadataFieldName] as? Data
-            guard let encodedMetadata else { return nil }
-            guard !isDeleted,
-                let metadata = try? CloudDeterministicCoding.decode(CloudRecordAssetMetadata.self, from: encodedMetadata),
-                let asset = record[metadata.fieldName] as? CKAsset, let url = asset.fileURL
-            else {
-                throw CloudKitSyncEngineBatchSourceError.invalidRemoteAsset(resourceKey)
-            }
-            return AssetSource(metadata: metadata, url: url)
-        }
-
-        private func assetDescriptor(from source: AssetSource) throws -> CloudRecordAssetDescriptor {
-            let durable = try CloudRecordAssetDescriptor(metadata: source.metadata, storage: .durableFile(source.url))
-            let bytes = try durable.validatedBytes()
-            return try CloudRecordAssetDescriptor(metadata: source.metadata, storage: .inline(bytes))
         }
 
         private func admit(byteCounts: [Int]) throws {

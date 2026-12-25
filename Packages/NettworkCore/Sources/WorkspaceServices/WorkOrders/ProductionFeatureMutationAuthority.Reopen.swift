@@ -12,6 +12,14 @@ extension ProductionFeatureMutationAuthority {
         return try await draftStore.drafts(in: namespace)
     }
 
+    /// Drafts live only on this device and hold no locks, so deleting one changes nothing in the workspace.
+    public func discardStagedDraft(id: ObjectID, in namespace: PersistenceNamespace) async throws {
+        guard namespace == account.namespace else {
+            throw ProductionFeatureMutationAuthorityError.namespaceMismatch
+        }
+        try await draftStore.remove(id: id, in: namespace)
+    }
+
     /// Reads one work order from the authoritative records, not the mirror, so
     /// it can be continued after a relaunch. Reading grants nothing: every
     /// later lifecycle action re-runs its own authorization and validation

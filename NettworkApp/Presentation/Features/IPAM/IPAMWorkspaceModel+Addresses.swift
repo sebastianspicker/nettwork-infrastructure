@@ -43,25 +43,25 @@ extension IPAMWorkspaceModel {
         interface: LogicalInterfaceSnapshot
     ) -> (vrf: VRFSnapshot, addressID: String, current: [IPAddressAssignment])? {
         guard let vrf = selectedVRF else {
-            state = .unavailable("Select a VRF before staging an address assignment.")
+            state = .unavailable("Select a VRF first.")
             return nil
         }
         guard !address.isConflicted else {
-            state = .conflict("This address has unresolved conflicts. Resolve them before staging a new assignment.")
+            state = .conflict("This address has unresolved conflicts. Resolve them before you assign it.")
             return nil
         }
         guard IPAddress(parsing: address.address) != nil else {
             validateAddress(address)
-            state = .conflict("The address failed validation and cannot be staged.")
+            state = .conflict("This address is not valid and cannot be assigned.")
             return nil
         }
         guard case let .string(addressID) = address.resourceKey else {
-            state = .conflict("The selected address does not have its authoritative record name.")
+            state = .conflict("This address is incomplete. Sync and select it again.")
             return nil
         }
         let current = interface.addressAssignments
         guard current.allSatisfy({ $0.isActive && $0.interfaceID == interface.id }) else {
-            state = .conflict("The interface assignment snapshot is incomplete. Refresh before staging this change.")
+            state = .conflict("Not all addresses of this interface are loaded. Sync and try again.")
             return nil
         }
         return (vrf, addressID, current)
@@ -112,7 +112,7 @@ extension IPAMWorkspaceModel {
         addressID: String
     ) -> (assignments: [IPAddressAssignment], primaryAddressID: String?)? {
         guard address.assignments.isEmpty || current.contains(where: { $0.addressID == addressID }) else {
-            state = .unavailable("An address assigned to another interface cannot be added to this relationship set.")
+            state = .unavailable("This address is assigned to another interface.")
             return nil
         }
         let desired =

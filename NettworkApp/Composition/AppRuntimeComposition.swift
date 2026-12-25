@@ -22,12 +22,8 @@ struct AppRuntimeComposition {
             invalidateWorkspace: invalidateWorkspace,
             hasActiveWorkspaceSession: hasActiveWorkspaceSession
         )
-        return AppRuntimeComposition(
-            dependencies: AppDependencies(
-                features: .configured(features),
-                bootstrapService: bootstrap
-            ),
-            router: AppRouter()
-        )
+        let dependencies = AppDependencies(features: .configured(features), bootstrapService: bootstrap)
+        features.workOrders.onWorkspaceChanged = { [weak shell = dependencies.shell] in shell?.workspaceDataChanged() }
+        return AppRuntimeComposition(dependencies: dependencies, router: AppRouter())
     }
 }

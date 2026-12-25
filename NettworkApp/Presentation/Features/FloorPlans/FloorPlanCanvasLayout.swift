@@ -11,4 +11,16 @@ enum FloorPlanCanvasLayout {
         let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
         return CGRect(x: (canvas.width - size.width) / 2, y: (canvas.height - size.height) / 2, width: size.width, height: size.height)
     }
+
+    static let maximumZoom = 4.0
+
+    static func clampedZoom(_ zoom: Double) -> Double { min(max(zoom, 1), maximumZoom) }
+
+    /// Keeps the enlarged plan covering the canvas, so it can never be dragged out of sight.
+    static func clampedOffset(_ offset: CGSize, zoom: Double, in canvas: CGSize) -> CGSize {
+        let limit = CGSize(width: canvas.width * (zoom - 1) / 2, height: canvas.height * (zoom - 1) / 2)
+        return CGSize(
+            width: min(max(offset.width, -limit.width), limit.width),
+            height: min(max(offset.height, -limit.height), limit.height))
+    }
 }

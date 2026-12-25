@@ -103,6 +103,7 @@ public protocol ProductionFeatureMutationAuthorizing: Sendable {
     ) async throws -> ObjectID
     func exportImmutableAudit(authorization: AuthorizedOperationContext, in namespace: PersistenceNamespace) async throws -> URL
     func stagedDrafts(in namespace: PersistenceNamespace) async throws -> [WorkOrderDraft]
+    func discardStagedDraft(id: ObjectID, in namespace: PersistenceNamespace) async throws
     func reopenWorkOrder(id: ObjectID, authorization: OperationsAuthorization, in namespace: PersistenceNamespace) async throws -> ReopenedWorkOrder
 }
 
@@ -132,7 +133,7 @@ enum ProductionAdapterError: LocalizedError {
         case let .mirrorRecordIdentityMismatch(resourceKey, recordType):
             "The authoritative \(recordType) mirror record \(resourceKey.description) has a mismatched resource identity."
         case let .mirrorRecordLimitExceeded(limit):
-            "The local mirror holds more than the supported record limit of \(limit) for one record type, so it cannot be shown completely."
+            "This device holds more than the supported record limit of \(limit) for one record type, so it cannot be shown completely."
         case let .quarantinedRecordsBlockProjection(count):
             "\(count) mirror record(s) could not be read, and other records depend on them, so this view cannot be shown reliably."
         }

@@ -32,20 +32,23 @@
 
         static func failure(for error: Error, resourceKeys: Set<ResourceKey>) -> SyncFailure {
             guard let cloudError = error as? CKError else {
-                return SyncFailure(category: .unknown, message: String(describing: error), resourceKeys: resourceKeys)
+                return SyncFailure(category: .unknown, message: CloudFailureClassifier.message(for: error), resourceKeys: resourceKeys)
             }
-            switch cloudError.code {
-            case .networkUnavailable, .networkFailure, .serviceUnavailable, .serverResponseLost, .zoneBusy:
-                return SyncFailure(category: .network, message: cloudError.localizedDescription, resourceKeys: resourceKeys)
-            case .requestRateLimited:
-                return SyncFailure(
-                    category: .rateLimited, message: cloudError.localizedDescription,
-                    retryAfter: cloudError.retryAfterSeconds.map { Date.now.addingTimeInterval($0) }, resourceKeys: resourceKeys)
-            case .quotaExceeded: return SyncFailure(category: .quotaExceeded, message: cloudError.localizedDescription, resourceKeys: resourceKeys)
-            case .notAuthenticated: return SyncFailure(category: .accountUnavailable, message: cloudError.localizedDescription, resourceKeys: resourceKeys)
-            case .permissionFailure: return SyncFailure(category: .permissionDenied, message: cloudError.localizedDescription, resourceKeys: resourceKeys)
-            case .serverRecordChanged: return SyncFailure(category: .conflict, message: cloudError.localizedDescription, resourceKeys: resourceKeys)
-            default: return SyncFailure(category: .unknown, message: cloudError.localizedDescription, resourceKeys: resourceKeys)
+            return SyncFailure(
+                category: category(for: cloudError.code), message: cloudError.localizedDescription,
+                retryAfter: cloudError.retryAfterSeconds.map { Date.now.addingTimeInterval($0) }, resourceKeys: resourceKeys)
+        }
+
+        private static func category(for code: CKError.Code) -> SyncFailureCategory {
+            switch code {
+            case .networkUnavailable, .networkFailure, .serviceUnavailable, .serverResponseLost, .zoneBusy, .operationCancelled: .network
+            case .requestRateLimited: .rateLimited
+            case .quotaExceeded: .quotaExceeded
+            case .notAuthenticated, .accountTemporarilyUnavailable: .accountUnavailable
+            case .permissionFailure: .permissionDenied
+            case .serverRecordChanged: .conflict
+            case .limitExceeded: .validation
+            default: .unknown
             }
         }
     }

@@ -30,6 +30,8 @@ final class TransferFeatureViewModel {
     var stagedCSVImport: StagedCSVImport?
     var csvOperation: CSVOperation?
     var csvOperationToken: UUID?
+    /// Outcome of the last archive save; shown whatever the archive state is.
+    var archiveSaveMessage: String?
     private var csvWorkspaceExportToken: UUID?
     private var stagedCSVWorkspaceExportAuthorization: AuthorizedOperationContext?
     private var stagedArchiveExportAuthorization: AuthorizedOperationContext?

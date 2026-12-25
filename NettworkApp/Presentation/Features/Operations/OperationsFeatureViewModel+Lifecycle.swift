@@ -10,6 +10,7 @@ extension OperationsFeatureViewModel {
     func registerStagedDraft(id: ObjectID) async {
         do {
             let staged = try await service.stagedDraft(id: id)
+            discardedDraftIDs.remove(staged.id)
             if let index = stagedDrafts.firstIndex(where: { $0.id == staged.id }) {
                 stagedDrafts[index] = staged
             } else {
@@ -30,16 +31,19 @@ extension OperationsFeatureViewModel {
             !(isWorkOrderFinished && id == draft.id)
         else { return }
         guard canSelectStagedDraft else {
-            fail("Finish or cancel the current reserved/evidence workflow before selecting another staged draft.")
+            fail("Finish or cancel the current work order before you select another one.")
             return
         }
         if isWorkOrderFinished {
             let finishedID = draft.id
             reservation = nil
-            evidenceItems = []
             stagedDrafts.removeAll { $0.id == finishedID }
+        } else {
+            rememberDraftEdits()
         }
-        draft = staged
+        evidenceItems = []
+        hasReopenedEvidence = false
+        draft = restoringEdits(to: staged)
         validation = .unvalidated
         isReleasedWorkOrder = false
         phase = .editing
@@ -79,6 +83,7 @@ extension OperationsFeatureViewModel {
         defer { finishLifecycleOperation(operation) }
         let receipt = await service.synchronizeForeground()
         syncReceipt = receipt
+        if receipt.downloadedRecordCount > 0 { onWorkspaceChanged?() }
         if !receipt.failures.isEmpty || receipt.lastSuccessfulServerContact == nil {
             fail(receipt.failures.first?.message ?? "Foreground synchronization did not confirm server contact.")
         } else {
@@ -110,6 +115,10 @@ extension OperationsFeatureViewModel {
         }
         guard canReserve else {
             fail("The draft must have a valid exact intent digest.")
+            return
+        }
+        guard !hasExpiredEvidence else {
+            fail("Prepared evidence is kept only for a short time and has expired. Discard it, prepare it again, then reserve.")
             return
         }
         guard let operation = beginLifecycleOperation() else { return }
@@ -189,6 +198,10 @@ extension OperationsFeatureViewModel {
     }
 
     func beginExecution(using authorization: OperationsAuthorization) async {
+        guard !hasUnboundPreparedEvidence else {
+            fail("Attach the prepared evidence before you start. It can only be attached while the reservation is current.")
+            return
+        }
         guard canExecute, authorization.permitsPrivilegedAction, let reservation,
             let digest = validation.exactIntentDigest, digest == reservation.exactIntentDigest
         else {
@@ -235,10 +248,23 @@ extension OperationsFeatureViewModel {
             )
             phase = .completed
             lastError = nil
+            onWorkspaceChanged?()
         } catch {
+            // Completing syncs first, so there can be new data even when it fails.
+            onWorkspaceChanged?()
             phase = startPhase
-            fail(error)
+            failCompletion(error)
         }
+    }
+
+    private func failCompletion(_ error: Error) {
+        guard hasReopenedEvidence else {
+            fail(error)
+            return
+        }
+        fail(
+            error.localizedDescription
+                + " If the evidence was never uploaded, this order cannot be completed: request cancellation, then plan the change again.")
     }
 
     func requestCancellation(reason: String, physicalStatus: CancellationPhysicalStatus, using authorization: OperationsAuthorization) async {
@@ -293,9 +319,9 @@ extension OperationsFeatureViewModel {
             return
         }
         if case let .attestation(_, statement) = releaseAuthorization,
-            statement != physicalAttestation
+            statement.trimmingCharacters(in: .whitespacesAndNewlines) != physicalAttestation.trimmingCharacters(in: .whitespacesAndNewlines)
         {
-            fail("The physical attestation must exactly match the authorized release attestation.")
+            fail("The physical attestation must match the authorized release attestation.")
             return
         }
         let startPhase = phase

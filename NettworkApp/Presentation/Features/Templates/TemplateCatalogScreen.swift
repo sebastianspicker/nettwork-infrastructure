@@ -24,7 +24,7 @@ struct TemplateCatalogScreen: View {
             Section {
                 NettworkPageHeader(
                     "Templates",
-                    subtitle: "Review definitions and stage changes as work-order requests for policy and audit review.",
+                    subtitle: "Device and module types with their ports. Changes go through a work order.",
                     systemImage: "square.stack.3d.up"
                 )
             }
@@ -40,14 +40,14 @@ struct TemplateCatalogScreen: View {
                     Label("New template", systemImage: "plus")
                 }
                 .disabled(!model.canRequestChanges)
-                .accessibilityHint(model.canRequestChanges ? "Stages a new template work-order request." : model.permissionMessage)
+                .accessibilityHint(model.canRequestChanges ? "Adds a work order for a new template." : model.permissionMessage)
             }
             ToolbarItem(placement: .secondaryAction) {
                 Button("New module template") { destination = .moduleEditor(.create) }
                     .disabled(!model.canRequestChanges)
             }
         }
-        .sheet(item: $destination) { destination in
+        .sheet(item: $destination, onDismiss: model.resetStagingFailure) { destination in
             switch destination {
             case .editor(let route):
                 TemplateEditorSheet(route: route, model: model)
@@ -62,6 +62,7 @@ struct TemplateCatalogScreen: View {
         .task {
             await model.load()
         }
+        .refreshesWithWorkspace { await model.load() }
         .onChange(of: model.state) { _, state in
             statusAnnouncer.announce(templateCatalogStatus(state))
         }
@@ -88,8 +89,8 @@ private struct TemplateCatalogContents: View {
 
     var body: some View {
         TemplateAdministrationNotice(policy: model.policy)
-        if let workOrderID = model.lastStagedWorkOrderID {
-            TemplateStagedRequestSection(workOrderID: workOrderID)
+        if model.lastStagedWorkOrderID != nil {
+            TemplateStagedRequestSection()
         }
         TemplateCatalogStateMessage(state: model.state)
         TemplateCatalogItemsSection(model: model, destination: $destination)
@@ -98,15 +99,12 @@ private struct TemplateCatalogContents: View {
 }
 
 private struct TemplateStagedRequestSection: View {
-    let workOrderID: ObjectID
-
     var body: some View {
-        Section("Staged request") {
-            LabeledContent("Work order", value: workOrderID.description)
-                .textSelection(.enabled)
-                .accessibilityLabel("Staged work order \(workOrderID.description)")
+        Section("Work order") {
+            Label("Added to Work Orders", systemImage: NettworkStatusRole.pending.symbolName)
+                .foregroundStyle(Color.nettworkPending)
                 .accessibilityStatus(
-                    "Template work order \(workOrderID.description) is staged for policy and audit review.",
+                    "The template change was added to Work Orders.",
                     identifier: "templates.staged-work-order-status"
                 )
         }
@@ -119,7 +117,7 @@ private struct TemplateCatalogItemsSection: View {
 
     var body: some View {
         Section("Catalog") {
-            Text("Select a template to review its definition, migration impact, and available staged-change actions.")
+            Text("Select a template to see its ports and the devices that use it.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             ForEach(model.items) { item in

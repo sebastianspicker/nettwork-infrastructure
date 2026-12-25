@@ -83,7 +83,7 @@ public enum CloudStagedTransferCommitment {
             [
                 recordType, resourceKey.description,
                 String(schemaVersion), String(isDeleted), visibility(recordVisibility),
-                SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined(),
+                SHA256.hash(data: payload).lowercaseHexadecimal,
                 asset.map { "\($0.id.description)|\($0.fieldName)|\($0.contentType)|\($0.byteCount)|\($0.sha256)" } ?? "no-asset",
             ])
     }
@@ -94,7 +94,7 @@ public enum CloudStagedTransferCommitment {
 
     private static func digest(_ domain: String, _ fields: [String]) -> String {
         let joined = ([domain] + fields.map { "\($0.utf8.count):\($0)" }).joined(separator: "\u{1F}")
-        return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(joined.utf8)).lowercaseHexadecimal
     }
 
     private static func visibility(_ value: WorkspaceRecordVisibility) -> String {
@@ -293,8 +293,7 @@ public actor CloudStagedTransferRepository {
     }
 
     private func deterministicOperationID(transferID: ObjectID, cursor: Int) -> ObjectID {
-        let hex = SHA256.hash(data: Data("nettwork.cloud-staged-transfer.cas.v1:\(transferID.description):\(cursor)".utf8)).map { String(format: "%02x", $0) }
-            .joined()
+        let hex = SHA256.hash(data: Data("nettwork.cloud-staged-transfer.cas.v1:\(transferID.description):\(cursor)".utf8)).lowercaseHexadecimal
         let value =
             "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
         guard let uuid = UUID(uuidString: value) else {

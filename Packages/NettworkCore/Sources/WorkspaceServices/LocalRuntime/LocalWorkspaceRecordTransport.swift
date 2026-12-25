@@ -116,6 +116,16 @@ public actor LocalWorkspaceRecordTransport: CloudRecordTransport, CloudCondition
             serverModifiedAt: stored.serverModifiedAt)
     }
 
+    public func releasedReservationLock(
+        for resourceKey: ResourceKey, in workspaceZone: AuthoritativeWorkspaceZone
+    ) async throws -> ExactRecordPrecondition? {
+        guard workspaceZone == self.workspaceZone else { throw LocalWorkspaceRecordTransportError.zoneMismatch }
+        guard let stored = try await store.record(for: resourceKey, workspaceID: workspaceZone.workspaceID), stored.isDeleted,
+            stored.resourceKey == resourceKey, stored.recordType == CloudRecordNaming.reservationLockRecordType
+        else { return nil }
+        return ExactRecordPrecondition(systemFields: stored.systemFields, changeTag: stored.changeTag)
+    }
+
     /// The stored record for `key`, nil if it never existed; throws for another zone or a tombstone.
     private func liveRecord(for key: ResourceKey, in requestedZone: AuthoritativeWorkspaceZone) async throws -> LocalStoredRecord? {
         guard requestedZone == workspaceZone else { throw LocalWorkspaceRecordTransportError.zoneMismatch }

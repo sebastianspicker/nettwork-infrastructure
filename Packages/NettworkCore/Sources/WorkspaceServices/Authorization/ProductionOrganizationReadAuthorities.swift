@@ -37,6 +37,8 @@ public actor ProductionForegroundSyncAdapter: ProductionForegroundSynchronizing,
     private let externalSignalProvider: any PrivacySafeSyncTelemetryExternalSignalProviding
     private let operationBoundary: ProductionOperationBoundary
     private let stagedTransferGC: CloudStagedTransferGarbageCollector?
+    private var activeRun: Task<SyncReceipt, Never>?
+    private var waitingRun: Task<SyncReceipt, Never>?
 
     init(
         account: AccountContext,
@@ -59,7 +61,27 @@ public actor ProductionForegroundSyncAdapter: ProductionForegroundSynchronizing,
         self.stagedTransferGC = stagedTransferGC
     }
 
+    /// Runs never overlap. A call during a run waits for it and then shares one fresh run with every other
+    /// waiting caller, so it also sees what was committed after the first run had fetched.
     public func synchronizeForeground(in namespace: PersistenceNamespace) async -> SyncReceipt {
+        guard namespace == account.namespace else { return await runSynchronization(in: namespace) }
+        if let waitingRun { return await waitingRun.value }
+        let previous = activeRun
+        let run = Task {
+            if let previous {
+                _ = await previous.value
+                activeRun = waitingRun
+                waitingRun = nil
+            }
+            let receipt = await runSynchronization(in: namespace)
+            if waitingRun == nil { activeRun = nil }
+            return receipt
+        }
+        if previous == nil { activeRun = run } else { waitingRun = run }
+        return await run.value
+    }
+
+    private func runSynchronization(in namespace: PersistenceNamespace) async -> SyncReceipt {
         let externalSignals = await externalSignalProvider.currentSignals()
         telemetry.emit(
             PrivacySafeSyncTelemetryEvent(
@@ -177,8 +199,7 @@ public actor ProductionForegroundSyncAdapter: ProductionForegroundSynchronizing,
     }
 
     private static func telemetryOutcome(for receipt: SyncReceipt) -> PrivacySafeSyncTelemetryOutcome {
-        if Task.isCancelled { return .cancelled }
-        return receipt.failures.isEmpty ? .succeeded : .failed
+        receipt.failures.isEmpty ? .succeeded : .failed
     }
 
     private static func boundedAge(since date: Date) -> Int {

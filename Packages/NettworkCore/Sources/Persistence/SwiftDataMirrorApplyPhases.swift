@@ -25,9 +25,10 @@ extension SwiftDataPersistenceStore {
         try validateMirrorBatch(batch, in: namespace)
         let previousVisibility = try workspaceVisibilityState(in: namespace)
         let visibilityTransition = batch.workspaceVisibility.map { $0.lifecycle != previousVisibility.lifecycle } ?? false
+        // Every work-order step rewrites the workspace record. Only a real change of its lifecycle needs a full rebuild.
         let requiresFullIndexRebuild =
             visibilityTransition || InventorySearchIndexBuilder.requiresFullRebuild(batch.records)
-            || InventorySearchIndexBuilder.containsVisibilitySentinel(batch.records)
+            || (batch.workspaceVisibility == nil && InventorySearchIndexBuilder.containsVisibilitySentinel(batch.records))
         let indexAffectingBatch = InventorySearchIndexBuilder.isIndexAffecting(batch.records)
         let snapshot = try incrementalInventorySnapshot(
             records: batch.records, requiresFullRebuild: requiresFullIndexRebuild, isIndexAffecting: indexAffectingBatch, namespace: namespace)
@@ -74,7 +75,8 @@ extension SwiftDataPersistenceStore {
     }
 
     func validateMirrorReplacement(_ existing: LocalRecordMirror, with record: LocalMirrorRecord) throws {
-        guard !(existing.isTombstone && !record.isTombstone) else { throw PersistenceStoreError.tombstoneResurrection(record.resourceKey) }
+        let reusesLock = [existing.recordType, record.recordType].allSatisfy { $0 == WorkspaceRecordType.resourceReservationLock }
+        guard !existing.isTombstone || record.isTombstone || reusesLock else { throw PersistenceStoreError.tombstoneResurrection(record.resourceKey) }
         guard existing.serverModifiedAt <= record.serverModifiedAt else { throw PersistenceStoreError.staleMirrorUpdate(record.resourceKey) }
     }
 

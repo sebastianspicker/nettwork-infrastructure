@@ -64,10 +64,13 @@ public struct FloorPlanPreview {
 public struct PersistedFloorPlanPresentation {
     public let anchors: [FloorPlanAnchor]
     public let preview: FloorPlanPreview?
+    /// Why a bound plan could not be drawn. The anchors are valid all the same.
+    public let previewFailure: String?
 
-    public init(anchors: [FloorPlanAnchor], preview: FloorPlanPreview?) {
+    public init(anchors: [FloorPlanAnchor], preview: FloorPlanPreview?, previewFailure: String? = nil) {
         self.anchors = anchors
         self.preview = preview
+        self.previewFailure = previewFailure
     }
 }
 

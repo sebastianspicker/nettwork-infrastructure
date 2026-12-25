@@ -206,10 +206,10 @@ sequenceDiagram
     sync->>mirror: validateRemoteReferences
     alt batch valid
         sync->>mirror: applyVerifiedBatch (one transaction)
-        sync->>ck: replay outbox
     else batch rejected
         sync->>mirror: quarantine records
     end
+    sync->>ck: replay outbox
     sync-->>deps: SyncReceipt
     deps-->>shell: syncStatus
 ```
@@ -220,6 +220,12 @@ Before validating, applying, and replaying, the coordinator checks that the sess
 current, so an account switch mid-sync stops the run instead of writing into
 the wrong workspace. Step 8 is the only place remote records enter the mirror,
 and it is all-or-nothing.
+
+`ProductionForegroundSyncAdapter` never runs two syncs at once. A request during
+a run waits and shares one fresh run with every other waiting caller. When a run
+brought new records, `WorkspaceShellState.dataRevision` goes up and open screens
+that use `refreshesWithWorkspace` load again. Edits in progress keep what was
+typed and take over what changed elsewhere; a preview of older data is dropped.
 
 Where in the code: [AppShell.swift](../NettworkApp/Presentation/Shell/AppShell.swift),
 [AppDependencies.swift](../NettworkApp/Composition/AppDependencies.swift),
@@ -237,7 +243,8 @@ The same steps in words:
 3. Apply the entire verified batch atomically to the SwiftData mirror. Rejected
    records are quarantined; the coordinator does not apply a valid subset of an
    invalid batch.
-4. Replay eligible outbox work in dependency and shared-resource order.
+4. Replay eligible outbox work in dependency and shared-resource order. No feature
+   queues work there today: work orders commit directly to the workspace.
 5. Persist cursor and recovery state and return queue, conflict, quarantine,
    failure, and last-contact signals to the UI.
 
@@ -332,10 +339,22 @@ Where in the code: [TopologyWorkspaceModel.swift](../NettworkApp/Presentation/Fe
 Topology and IPAM changes are staged as work-order operations. The production
 authority validates exact current records, reserves affected resources with an
 atomic Cloud mutation, obtains a separate server acknowledgement, and enforces
-the work-order lifecycle. Execution and completion require a fresh matching
-intent and acknowledgement. Completion revalidates model invariants before one
-bounded conditional mutation. Cancellation must release reservations or carry
-the explicit emergency-override evidence required by policy.
+the work-order lifecycle. Work has to start while its acknowledgement is
+current. Work that started in time may be completed later by the same person,
+as long as every lock is still in place and belongs to that order. Completion
+revalidates model invariants before one bounded conditional mutation. The
+owner of an order or an administrator can request its cancellation. Resolving
+it must release reservations or carry the explicit emergency-override evidence
+required by policy.
+
+A lock is one record per resource. Completing or cancelling an order leaves a
+released lock (a tombstone), and the next reservation replaces it with the
+exact change tag it read. Every other tombstone is final. Audit events and
+finished orders only point back in time, so they do not block a deletion;
+current records that still need the deleted item do, and so do open orders and
+their locks. A synced batch is refused if an open order does not hold its own
+locks. The relation check loads the history of a resource only for a deletion
+and never follows it further, so it does not grow with every finished order.
 
 Deletion preconditions are fetched in one CloudKit operation for the bounded
 mutation page. Every requested record and change tag must validate before the
@@ -386,9 +405,10 @@ available, including legacy activation authorities.
 
 At launch, the runtime removes staging that an earlier app kill left behind:
 only items under the attachment staging, archive verification, and audit export
-roots that carry the app's `.nettwork-staging` marker and are older than the
-staging lifetime. Restore operation directories and CSV staging keep their
-durable sidecars and are never swept.
+roots that carry the app's `.nettwork-staging` marker and have expired.
+Attachments expire after the configured staging lifetime, archive verification
+and audit leftovers after 15 minutes at most. Restore operation directories
+and CSV staging keep their durable sidecars and are never swept.
 
 Archive checksums establish integrity against accidental change; they do not
 prove authenticity against a malicious archive writer.

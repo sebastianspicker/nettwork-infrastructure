@@ -122,6 +122,17 @@ public enum WorkOrderTransitionError: Error, Hashable, Sendable {
     case revisionOverflow
 }
 
+/// Work has to start inside the reservation window. Work that started in time keeps its locks until it is completed or
+/// cancelled, so completing it is judged by the recorded start and not by how long the work took.
+enum WorkOrderReservationWindow {
+    static func permits(_ status: WorkOrderStatus, executionStartedAt: Date?, acknowledgement: CloudKitAcknowledgement, at now: Date) -> Bool {
+        guard acknowledgement.acknowledgedAt <= now else { return false }
+        guard status == .completed else { return now < acknowledgement.expiresAt }
+        guard let executionStartedAt else { return false }
+        return acknowledgement.acknowledgedAt <= executionStartedAt && executionStartedAt < acknowledgement.expiresAt
+    }
+}
+
 public enum WorkOrderStateMachine {
     public static func validateStatusTransition(from: WorkOrderStatus, to: WorkOrderStatus) throws {
         guard allowedTransitions[from, default: []].contains(to) else {
@@ -150,7 +161,7 @@ public enum WorkOrderStateMachine {
     {
         try validateTransitionPrerequisites(order, status: status, context: context)
         if status == .executing || status == .completed {
-            try validateExecutingTransition(order, context: context)
+            try validateExecutingTransition(order, status: status, context: context)
         }
         let normalizedReason = try validatedCancellationReason(status: status, value: cancellationReason)
         if order.status == .cancellationRequested && status == .cancelled && context.releaseAuthorization == nil {
@@ -212,7 +223,7 @@ public enum WorkOrderStateMachine {
             physicalStatus: request.physicalStatus, releaseAuthorization: context.releaseAuthorization, resolvedAt: context.at)
     }
 
-    private static func validateExecutingTransition(_ order: WorkOrder, context: WorkOrderTransitionContext) throws {
+    private static func validateExecutingTransition(_ order: WorkOrder, status: WorkOrderStatus, context: WorkOrderTransitionContext) throws {
         guard let reservation = order.reservation, !reservation.ownerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !reservation.resourceKeys.isEmpty,
             let acknowledgement = reservation.acknowledgedByCloudKit
@@ -224,10 +235,12 @@ public enum WorkOrderStateMachine {
             acknowledgement.resourceKeys == reservation.resourceKeys,
             acknowledgement.intentDigest == intentDigest
         else { throw WorkOrderTransitionError.cloudKitAcknowledgementMismatch }
-        try validateAcknowledgementMetadata(acknowledgement, at: context.at)
+        try validateAcknowledgementMetadata(acknowledgement)
+        guard WorkOrderReservationWindow.permits(status, executionStartedAt: order.executionStartedAt, acknowledgement: acknowledgement, at: context.at)
+        else { throw WorkOrderTransitionError.cloudKitAcknowledgementExpired }
     }
 
-    private static func validateAcknowledgementMetadata(_ acknowledgement: CloudKitAcknowledgement, at date: Date) throws {
+    private static func validateAcknowledgementMetadata(_ acknowledgement: CloudKitAcknowledgement) throws {
         let zone = acknowledgement.workspaceZone
         guard !zone.containerIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !zone.zoneName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -236,7 +249,6 @@ public enum WorkOrderStateMachine {
             !acknowledgement.systemFields.isEmpty,
             !acknowledgement.changeTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw WorkOrderTransitionError.cloudKitAcknowledgementMismatch }
-        guard acknowledgement.acknowledgedAt <= date, date < acknowledgement.expiresAt else { throw WorkOrderTransitionError.cloudKitAcknowledgementExpired }
     }
 
     /// Binds the exact server-returned metadata for a reservation without

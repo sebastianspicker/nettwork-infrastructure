@@ -79,6 +79,12 @@ struct LocalRuntimeLayout: Hashable, Sendable {
         try Self.preparePrivateDirectory(root)
     }
 
+    /// Whether this root already holds a workspace, so a missing identity means a lost file and not a first run.
+    func containsWorkspaceData() -> Bool {
+        let entries = try? FileManager.default.contentsOfDirectory(atPath: directory("workspaces").path)
+        return entries?.contains { !$0.hasPrefix(".") } ?? false
+    }
+
     /// Creates every private directory of one workspace's layout.
     func prepareWorkspace(_ workspaceID: ObjectID) throws {
         let directories = [

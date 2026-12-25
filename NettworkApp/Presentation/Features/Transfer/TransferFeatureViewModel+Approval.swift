@@ -31,4 +31,17 @@ extension TransferFeatureViewModel {
                 + "\(manifest.compatibility.maximumReaderVersion)"
         )
     }
+
+    /// Writes the prepared archive. Losing the authorization resets the archive
+    /// state, so the outcome is kept separately from it.
+    func saveArchive(publish: (ArchiveExportDocument) async throws -> Void, discardPlaceholder: () -> Void) async {
+        do {
+            let document = try await prepareArchiveExportHandoff()
+            try await publish(document)
+            archiveSaveMessage = "Archive saved to the selected location."
+        } catch {
+            discardPlaceholder()
+            archiveSaveMessage = "The archive was not saved. \(error.localizedDescription)"
+        }
+    }
 }

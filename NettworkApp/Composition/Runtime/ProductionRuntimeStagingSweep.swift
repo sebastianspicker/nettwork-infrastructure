@@ -13,18 +13,18 @@ extension ProductionRuntimeAssembly {
 
     static func sweepStaleStaging(_ input: OrganizationInput, now: Date = Date()) {
         let storage = input.workspaceStorage
-        let lifetime = storage.attachmentStagingLifetime
-        let now = min(now, stagingSweepEpoch.addingTimeInterval(lifetime))
-        let roots: [(URL, StagingSweep.Layout)] = [
-            (storage.attachmentStagingDirectory, .filesInNamespaceDirectories),
-            (storage.archiveRestoreStagingDirectory.appendingPathComponent(".verification", isDirectory: true), .unitDirectories),
-            // Prepared-but-unpublished audit exports; same lifetime as attachment staging.
-            (storage.auditPrivateDirectory, .unitDirectories),
+        // Evidence may wait a day for its reservation. Archive and audit leftovers are larger and nobody comes back for them.
+        let transientLifetime = min(storage.attachmentStagingLifetime, 15 * 60)
+        let roots: [(URL, StagingSweep.Layout, TimeInterval)] = [
+            (storage.attachmentStagingDirectory, .filesInNamespaceDirectories, storage.attachmentStagingLifetime),
+            (storage.archiveRestoreStagingDirectory.appendingPathComponent(".verification", isDirectory: true), .unitDirectories, transientLifetime),
+            // Prepared-but-unpublished audit exports.
+            (storage.auditPrivateDirectory, .unitDirectories, transientLifetime),
         ]
         let logger = Logger(subsystem: input.cloudWorkspace.telemetrySubsystem, category: "staging.sweep")
-        for (root, layout) in roots {
+        for (root, layout, lifetime) in roots {
             let failures = StagingSweep.sweep(
-                root: root, layout: layout, now: now, lifetime: lifetime,
+                root: root, layout: layout, now: min(now, stagingSweepEpoch.addingTimeInterval(lifetime)), lifetime: lifetime,
                 remove: { try FileManager.default.removeItem(at: $0) })
             for failure in failures {
                 logger.error("Staging sweep could not remove an expired item: \(String(describing: failure), privacy: .public)")

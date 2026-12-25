@@ -36,6 +36,8 @@ public protocol OperationsFeatureService {
     func workOrders() async throws -> [WorkOrderSummary]
     /// Every durable staged draft of the workspace.
     func stagedDrafts() async throws -> [WorkOrderDraft]
+    /// Deletes a planned change that was never reserved.
+    func discardStagedDraft(id: ObjectID) async throws
     /// Re-reads one authoritative work order so its lifecycle can continue.
     func reopenWorkOrder(id: ObjectID, authorization: OperationsAuthorization) async throws -> ReopenedWorkOrder
 }

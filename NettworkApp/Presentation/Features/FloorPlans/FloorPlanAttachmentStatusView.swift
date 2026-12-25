@@ -42,7 +42,7 @@ struct FloorPlanAttachmentStatusView: View {
                 stageWorkOrder: stageWorkOrder,
                 bindAsset: bindAsset
             )
-        case .cleaningUp: ProgressView("Cleaning up staged attachment")
+        case .cleaningUp: ProgressView("Removing the prepared file")
         case .failed(let message):
             Label(message, systemImage: NettworkStatusRole.conflict.symbolName)
                 .foregroundStyle(NettworkStatusRole.conflict.color)
@@ -136,7 +136,7 @@ private struct FloorPlanAttachmentCleanupRow: View {
 
     var body: some View {
         adaptiveLayout {
-            Label("Sanitized \(descriptor.contentType.rawValue) staged", systemImage: "checkmark.shield")
+            Label("File ready (\(descriptor.contentType.rawValue))", systemImage: "checkmark.shield")
             Button("Clean up", action: cleanup)
                 .buttonStyle(.bordered)
                 .disabled(isDisabled)
@@ -158,8 +158,8 @@ private struct FloorPlanAssetBindingAction: View {
     let stageWorkOrder: () -> Void
     let bindAsset: () -> Void
     var body: some View {
-        if let workOrderID = model.assetWorkOrderID {
-            Text("Replacement work order \(workOrderID.description) is staged. Complete it in Work Orders, then bind these exact sanitized bytes.")
+        if model.assetWorkOrderID != nil {
+            Text("The new plan was added to Work Orders. Complete it there, then attach this file.")
                 .textSelection(.enabled)
             Button("Bind completed work order", action: bindAsset)
                 .buttonStyle(.borderedProminent)

@@ -15,6 +15,8 @@ import WorkspaceServices
 @objc(NettworkLocalRuntimeProvider)
 @MainActor
 final class LocalRuntimeOrganizationInputProvider: NSObject, ProductionRuntimeOrganizationInputProviding {
+    static let usesCloudAccount = false
+
     private let layoutOverride: LocalRuntimeLayout?
 
     override init() {
@@ -77,7 +79,8 @@ final class LocalRuntimeOrganizationInputProvider: NSObject, ProductionRuntimeOr
             stagedTransferGCPolicy: nil,
             telemetrySubsystem: LocalRuntimePolicies.telemetrySubsystem,
             telemetryRetention: retention,
-            telemetryExternalSignalProvider: UnavailablePrivacySafeSyncTelemetryExternalSignalProvider(),
+            telemetryExternalSignalProvider: LocalWorkspaceStorageSignals(
+                serverDirectory: resources.layout.serverDirectory(for: account.namespace.workspaceID)),
             telemetryMetricsStore: BoundedPrivacySafeSyncTelemetryStore(retention: retention),
             actorContextProvider: LocalActorContextProvider(identityDirectory: identityDirectory, installationID: resources.installationID),
             installationSession: resources.installationSession,

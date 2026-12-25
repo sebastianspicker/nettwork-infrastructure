@@ -16,17 +16,25 @@ struct ModuleTemplateEditorSheet: View {
     @State private var notes = ""
     @State private var validationMessage: String?
     @State private var isStaging = false
+    @State private var original: ModuleTemplate
 
     init(route: ModuleTemplateEditorRoute, model: TemplateCatalogModel) {
         self.route = route
         self.model = model
-        _draft = State(initialValue: route.initialTemplate())
+        let initial = route.initialTemplate()
+        _draft = State(initialValue: initial)
+        _original = State(initialValue: initial)
         _title = State(initialValue: route.title)
+    }
+
+    private var isDirty: Bool {
+        draft != original || title != route.title || !ticketID.isEmpty || !notes.isEmpty
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                TemplateStagingNotice(model: model)
                 TemplateChangeRequestSection(title: $title, ticketID: $ticketID, notes: $notes)
                 Section("Module template") {
                     TextField("Name", text: $draft.name)
@@ -34,7 +42,10 @@ struct ModuleTemplateEditorSheet: View {
                 }
                 Section("Ports") {
                     ForEach($draft.ports) { $port in
-                        NavigationLink(port.name.isEmpty ? "Unnamed port" : port.name) { TemplatePortEditor(port: $port) }
+                        let name = port.name.isEmpty ? "Unnamed port" : port.name
+                        RemovableRow(name: name, remove: { draft.ports.removeAll { $0.id == port.id } }) {
+                            NavigationLink(name) { TemplatePortEditor(port: $port) }
+                        }
                     }
                     .onDelete { draft.ports.remove(atOffsets: $0) }
                     Button {
@@ -54,10 +65,10 @@ struct ModuleTemplateEditorSheet: View {
             }
             .navigationTitle(route.title)
             .platformInlineNavigationTitle()
+            .discardableSheet(isDirty: isDirty)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isStaging ? "Staging…" : "Stage request") { stageRequest() }
+                    Button(isStaging ? "Staging…" : "Add to work orders") { stageRequest() }
                         .disabled(
                             isStaging
                                 || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -112,9 +123,14 @@ struct TemplateInstantiationSheet: View {
     @State private var validationMessage: String?
     @State private var isStaging = false
 
+    private var isDirty: Bool {
+        title != "Install template device" || ![ticketID, notes, assetCode, deviceName].allSatisfy(\.isEmpty) || !selectedModuleIDs.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                TemplateStagingNotice(model: model)
                 TemplateChangeRequestSection(title: $title, ticketID: $ticketID, notes: $notes)
                 Section("Device") {
                     TextField("Asset code", text: $assetCode).uppercaseIDInputFormatting()
@@ -149,10 +165,10 @@ struct TemplateInstantiationSheet: View {
             }
             .navigationTitle("Instantiate device")
             .platformInlineNavigationTitle()
+            .discardableSheet(isDirty: isDirty)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isStaging ? "Staging…" : "Stage installation") { stageInstallation() }
+                    Button(isStaging ? "Staging…" : "Add to work orders") { stageInstallation() }
                         .disabled(
                             isStaging
                                 || assetCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -212,98 +228,7 @@ struct TemplateInstantiationSheet: View {
     }
 }
 
-struct TemplateMigrationDecisionSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let template: DeviceType
-    let plans: [DeviceTemplateMigrationPlan]
-    @Bindable var model: TemplateCatalogModel
-    @State private var title = "Migrate template version"
-    @State private var ticketID = ""
-    @State private var notes = ""
-    @State private var selectedDeviceIDs: Set<ObjectID>
-    @State private var cableReviewAcknowledged = false
-    @State private var isStaging = false
-
-    init(template: DeviceType, plans: [DeviceTemplateMigrationPlan], model: TemplateCatalogModel) {
-        self.template = template
-        self.plans = plans
-        self.model = model
-        _selectedDeviceIDs = State(initialValue: Set(plans.map(\.deviceID)))
-    }
-
-    private var selectedPlans: [DeviceTemplateMigrationPlan] {
-        plans.filter { selectedDeviceIDs.contains($0.deviceID) }
-    }
-
-    private var requiresCableReview: Bool {
-        selectedPlans.flatMap(\.portImpacts).contains(where: \.requiresCableReview)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TemplateChangeRequestSection(title: $title, ticketID: $ticketID, notes: $notes)
-                Section("Affected devices") {
-                    ForEach(plans, id: \.deviceID) { plan in
-                        Toggle(isOn: selectionBinding(for: plan.deviceID)) {
-                            VStack(alignment: .leading) {
-                                Text(plan.deviceID.description).font(.footnote.monospaced())
-                                Text("\(plan.portImpacts.count) port impacts").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                if requiresCableReview {
-                    Section("Cable review") {
-                        Toggle("I have reviewed the affected cable impacts", isOn: $cableReviewAcknowledged)
-                    }
-                }
-            }
-            .navigationTitle("Migration decisions")
-            .platformInlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isStaging ? "Staging…" : "Stage decisions") { stageDecisions() }
-                        .disabled(
-                            isStaging
-                                || selectedPlans.isEmpty
-                                || ticketID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || (requiresCableReview && !cableReviewAcknowledged)
-                        )
-                }
-            }
-        }
-    }
-
-    private func selectionBinding(for id: ObjectID) -> Binding<Bool> {
-        Binding(
-            get: { selectedDeviceIDs.contains(id) },
-            set: { selected in
-                if selected { selectedDeviceIDs.insert(id) } else { selectedDeviceIDs.remove(id) }
-            }
-        )
-    }
-
-    private func stageDecisions() {
-        isStaging = true
-        let request = TemplateChangeRequest(
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            ticketID: ticketID.trimmingCharacters(in: .whitespacesAndNewlines),
-            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-            targetTemplate: template,
-            requestKind: .migration(plans: selectedPlans)
-        )
-        Task {
-            let stagedID = await model.stage(request)
-            isStaging = false
-            if stagedID != nil { dismiss() }
-        }
-    }
-}
-
-private struct TemplateChangeRequestSection: View {
+struct TemplateChangeRequestSection: View {
     @Binding var title: String
     @Binding var ticketID: String
     @Binding var notes: String
@@ -328,7 +253,7 @@ extension CustomFieldValue.Value {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func uppercaseIDInputFormatting() -> some View {
         #if os(iOS)

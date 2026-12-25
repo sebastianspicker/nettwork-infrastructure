@@ -12,6 +12,8 @@ struct OperationsScreenSections: View {
     let access: WorkspaceAccessPresentation?
     let workspaceAccessErrorMessage: String?
     let exportLocation: URL?
+    let isExporting: Bool
+    let isAuditTruncated: Bool
     let canExportAudit: Bool
     let exportUnavailableReason: String
     @Binding var selectedAudit: AuditEventPresentation?
@@ -31,6 +33,8 @@ struct OperationsScreenSections: View {
                 events: auditEvents,
                 phase: auditPhase,
                 exportLocation: exportLocation,
+                isExporting: isExporting,
+                isTruncated: isAuditTruncated,
                 canExportAudit: canExportAudit,
                 exportUnavailableReason: exportUnavailableReason,
                 selectedAudit: $selectedAudit,
@@ -146,6 +150,8 @@ private struct ImmutableAuditSection: View {
     let events: [AuditEventPresentation]
     let phase: OperationsLoadPhase
     let exportLocation: URL?
+    let isExporting: Bool
+    let isTruncated: Bool
     let canExportAudit: Bool
     let exportUnavailableReason: String
     @Binding var selectedAudit: AuditEventPresentation?
@@ -157,16 +163,9 @@ private struct ImmutableAuditSection: View {
             Text("Audit records are immutable. Export creates a prepared file only when the current organization authorization permits it.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Button("Export immutable audit", action: exportAudit)
-                .disabled(!canExportAudit)
-                .accessibilityIdentifier("operations.export-audit")
-            if !canExportAudit {
-                Text(exportUnavailableReason).font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("operations.export-audit-reason")
-            }
-            if let exportLocation {
-                Text("Prepared at \(exportLocation.lastPathComponent)").font(.footnote).foregroundStyle(.secondary)
-            }
+            AuditExportControls(
+                location: exportLocation, isExporting: isExporting, canExport: canExportAudit,
+                unavailableReason: exportUnavailableReason, export: exportAudit)
             switch phase {
             case .idle where events.isEmpty, .loading where events.isEmpty:
                 ProgressView("Loading immutable audit")
@@ -176,6 +175,12 @@ private struct ImmutableAuditSection: View {
             case .failed(let message) where events.isEmpty:
                 OperationsErrorState(title: "Audit unavailable", message: message, retry: retry)
             default:
+                if isTruncated {
+                    Text("Only the newest 200 matches are shown.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("operations.audit-truncated")
+                }
                 ForEach(events) { presentation in
                     Button {
                         selectedAudit = presentation
@@ -191,6 +196,34 @@ private struct ImmutableAuditSection: View {
                     Text(message).font(.footnote).foregroundStyle(.red)
                 }
             }
+        }
+    }
+}
+
+private struct AuditExportControls: View {
+    let location: URL?
+    let isExporting: Bool
+    let canExport: Bool
+    let unavailableReason: String
+    let export: () -> Void
+
+    var body: some View {
+        Button("Export immutable audit", action: export)
+            .disabled(!canExport || isExporting)
+            .accessibilityIdentifier("operations.export-audit")
+        if isExporting {
+            ProgressView("Preparing the export")
+        }
+        if !canExport {
+            Text(unavailableReason).font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("operations.export-audit-reason")
+        }
+        if let location {
+            Text("Prepared \(location.lastPathComponent)").font(.footnote).foregroundStyle(.secondary)
+            ShareLink(item: location) {
+                Label("Share or save the export", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("operations.share-audit-export")
         }
     }
 }

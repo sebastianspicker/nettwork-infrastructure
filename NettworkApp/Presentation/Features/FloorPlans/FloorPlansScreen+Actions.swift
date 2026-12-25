@@ -42,7 +42,13 @@ extension FloorPlansScreen {
 
     func requestAttachmentCleanup() {
         guard let context = attachmentAuthorization?() else { return }
-        Task { await model.cleanupAttachment(authorization: context) }
+        Task {
+            await model.cleanupAttachment(authorization: context)
+            // The plan that was in use before the import is still the current one.
+            if model.stagedDescriptor == nil, let context = previewAuthorization?() {
+                await model.loadPersistedFloorPlan(authorization: context)
+            }
+        }
     }
 
     func requestAttachmentPreviewRetry() {
@@ -71,18 +77,22 @@ extension FloorPlansScreen {
         Task { await model.addAnchor(for: object.id, authorization: authorization) }
     }
 
+    func moveAnchor(_ move: FloorPlanPendingMove) {
+        Task { await model.move(anchor: move.anchor, normalizedX: move.x, normalizedY: move.y, authorization: authorization) }
+    }
+
     func removeAnchor(_ anchor: FloorPlanAnchor) {
         Task { await model.remove(anchor: anchor, authorization: authorization) }
     }
 
     func floorPlanAttachmentStatus(_ state: FloorPlanAttachmentState) -> String {
         switch state {
-        case .idle: "Floor plan attachment is idle."
-        case .inspectingPDF: "Inspecting PDF pages safely."
-        case .awaitingPDFPageSelection(let inspection): "Choose one of \(inspection.pageCount) PDF pages to sanitize."
-        case .sanitizing: "Sanitizing the untrusted floor plan attachment."
-        case .staged: "Sanitized floor plan attachment staged."
-        case .cleaningUp: "Cleaning up the staged floor plan attachment."
+        case .idle: "No import in progress."
+        case .inspectingPDF: "Reading the PDF pages."
+        case .awaitingPDFPageSelection(let inspection): "Choose one of \(inspection.pageCount) PDF pages."
+        case .sanitizing: "Checking and converting the file."
+        case .staged: "The floor plan is ready to use."
+        case .cleaningUp: "Discarding the imported file."
         case .failed(let message): message
         }
     }

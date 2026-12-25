@@ -110,3 +110,27 @@ final class UnconfiguredAppBootstrapService: AppBootstrapServing {
 
     func stop() async {}
 }
+
+/// Stands in after a failed startup. It never opens a workspace; a foreground
+/// sync asks the launch controller to start over.
+@MainActor
+final class FailedStartupBootstrapService: AppBootstrapServing {
+    private let message: String
+    private let retry: @MainActor () async -> Void
+
+    init(message: String, retry: @escaping @MainActor () async -> Void) {
+        self.message = message
+        self.retry = retry
+    }
+
+    func start() async -> AppBootstrapOutcome {
+        .offline(message)
+    }
+
+    func synchronizeForeground() async -> AppBootstrapOutcome {
+        await retry()
+        return .offline(message)
+    }
+
+    func stop() async {}
+}

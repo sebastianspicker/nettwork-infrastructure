@@ -14,6 +14,8 @@ struct AppFeatureComposition {
     let inventory: InventoryExploreModel
     /// Trace's own port picker; keeps Explore's filters, selection and recents untouched.
     let traceInventory: InventoryExploreModel
+    /// The floor plan's object picker, isolated for the same reason.
+    let floorPlanInventory: InventoryExploreModel
     let topology: TopologyWorkspaceModel
     let trace: TraceInspectionModel
     let scan: ScanIntakeModel
@@ -55,6 +57,7 @@ struct AppFeatureComposition {
     ) {
         self.inventory = inventory
         self.traceInventory = inventory.isolatedSearchModel()
+        self.floorPlanInventory = inventory.isolatedSearchModel()
         self.topology = topology
         self.trace = trace
         self.scan = scan
@@ -91,7 +94,7 @@ struct AppFeatureOptionalCapabilities {
     let csvExportDestination: (any CSVWorkspaceExportDestination)?
     let archiveExportAuthorization: (() -> AuthorizedOperationContext?)?
     let archiveRestoreSource: (() -> (any ArchiveEntrySource)?)?
-    let archivePackageSource: ((URL) throws -> any ArchiveEntrySource)?
+    let archivePackageSource: (@Sendable (URL) throws -> any ArchiveEntrySource)?
     let archiveRestoreAuthorization: (() -> AuthorizedOperationContext?)?
     let workspaceShareMetadata: (() -> Data?)?
     let onWorkspaceInvitationPrepared: ((WorkspaceInviteReceipt) -> Void)?
@@ -105,25 +108,35 @@ final class AppFeatureRegistry: AppDestinationProviding {
 
     private let sectionBuilder: SectionBuilder
     private let objectBuilder: ObjectBuilder
+    private let traceBuilder: ObjectBuilder
+    private let rackBuilder: ObjectBuilder
     private let workbenchBuilder: WorkbenchBuilder
 
     init(
         sectionBuilder: @escaping SectionBuilder,
         objectBuilder: @escaping ObjectBuilder,
+        traceBuilder: @escaping ObjectBuilder,
+        rackBuilder: @escaping ObjectBuilder,
         workbenchBuilder: @escaping WorkbenchBuilder
     ) {
         self.sectionBuilder = sectionBuilder
         self.objectBuilder = objectBuilder
+        self.traceBuilder = traceBuilder
+        self.rackBuilder = rackBuilder
         self.workbenchBuilder = workbenchBuilder
     }
 
     func destination(for section: AppSection) -> AnyView { sectionBuilder(section) }
     func destination(for objectID: ObjectID) -> AnyView { objectBuilder(objectID) }
+    func trace(from portID: ObjectID) -> AnyView { traceBuilder(portID) }
+    func rack(containing objectID: ObjectID) -> AnyView { rackBuilder(objectID) }
     func workbench(router: AppRouter) -> AnyView { workbenchBuilder(router) }
 
     static let unconfigured = AppFeatureRegistry(
         sectionBuilder: { section in AnyView(UnavailableFeatureScreen(section: section)) },
-        objectBuilder: { objectID in AnyView(UnavailableObjectScreen(objectID: objectID)) },
+        objectBuilder: { _ in AnyView(UnavailableObjectScreen()) },
+        traceBuilder: { _ in AnyView(UnavailableObjectScreen()) },
+        rackBuilder: { _ in AnyView(UnavailableObjectScreen()) },
         workbenchBuilder: { router in AnyView(WorkspaceUnavailableScreen(router: router)) }
     )
 
@@ -132,6 +145,8 @@ final class AppFeatureRegistry: AppDestinationProviding {
         return AppFeatureRegistry(
             sectionBuilder: destinations.sectionDestination,
             objectBuilder: destinations.objectDestination,
+            traceBuilder: destinations.traceDestination,
+            rackBuilder: destinations.rackDestination,
             workbenchBuilder: destinations.workbenchDestination
         )
     }
@@ -169,6 +184,14 @@ private struct AppFeatureDestinationFactory {
         AnyView(InventoryObjectRouteScreen(model: composition.inventory, objectID: objectID))
     }
 
+    func traceDestination(from portID: ObjectID) -> AnyView {
+        AnyView(TraceInspectionScreen(model: composition.trace, startPortID: portID))
+    }
+
+    func rackDestination(containing objectID: ObjectID) -> AnyView {
+        AnyView(RackRouteScreen(topology: composition.topology, inventory: composition.inventory, objectID: objectID))
+    }
+
     private func primaryDestination(for section: AppSection) -> AnyView {
         switch section {
         case .explore:
@@ -176,7 +199,7 @@ private struct AppFeatureDestinationFactory {
         case .racks:
             return AnyView(TopologyWorkspaceScreen(model: composition.topology))
         case .trace:
-            return AnyView(TraceStartScreen(model: composition.trace, inventory: composition.traceInventory))
+            return AnyView(TraceStartScreen(inventory: composition.traceInventory))
         case .scan:
             return AnyView(ScanIntakeScreen(model: composition.scan))
         default:
@@ -240,7 +263,7 @@ private struct AppFeatureDestinationFactory {
                 attachmentAuthorization: composition.capabilities.attachmentAuthorization,
                 previewAuthorization: composition.capabilities.floorPlanPreviewAuthorization,
                 objectDestination: objectDestination,
-                inventory: composition.inventory
+                inventory: composition.floorPlanInventory
             ))
     }
 
@@ -287,6 +310,21 @@ private struct InventoryObjectRouteScreen: View {
     }
 }
 
+private struct RackRouteScreen: View {
+    let topology: TopologyWorkspaceModel
+    let inventory: InventoryExploreModel
+    let objectID: ObjectID
+
+    var body: some View {
+        if let details = inventory.selectedDetails, details.result.id == objectID {
+            TopologyWorkspaceScreen(model: topology, focusedObject: details.result, showsPageHeader: false)
+        } else {
+            WorkbenchSelectionGuidance(state: inventory.selectionState, title: "Rack view")
+                .task(id: objectID) { await inventory.select(objectID) }
+        }
+    }
+}
+
 private struct UnavailableFeatureScreen: View {
     let section: AppSection
 
@@ -296,14 +334,11 @@ private struct UnavailableFeatureScreen: View {
 }
 
 private struct UnavailableObjectScreen: View {
-    let objectID: ObjectID
-
     var body: some View {
         ContentUnavailableView {
             Label("Object unavailable", systemImage: "qrcode.viewfinder")
         } description: {
             Text("Connect to your organization's workspace to open this object.")
-            Text(objectID.description).font(.caption.monospaced()).textSelection(.enabled)
         }
         .navigationTitle("Object")
     }

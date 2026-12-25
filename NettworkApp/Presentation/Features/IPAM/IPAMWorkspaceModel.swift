@@ -17,7 +17,11 @@ final class IPAMWorkspaceModel {
 
     var state: InventoryPresentationState = .loading
     private(set) var vrfs: [VRFSnapshot] = []
-    private(set) var prefixes: [IPAMPrefixSnapshot] = []
+    private(set) var prefixes: [IPAMPrefixSnapshot] = [] {
+        didSet { prefixesByVRF = Dictionary(grouping: prefixes, by: \.vrfID) }
+    }
+    private(set) var prefixesByVRF: [ObjectID: [IPAMPrefixSnapshot]] = [:]
+    private var hasAddressLoadFailed = false
     private(set) var addresses: [IPAMAddressSnapshot] = []
     private(set) var vlans: [VLANSnapshot] = []
     private(set) var interfaces: [LogicalInterfaceSnapshot] = []
@@ -54,6 +58,7 @@ final class IPAMWorkspaceModel {
         let generation = loadGeneration
         addressGeneration &+= 1
         addresses = []
+        hasAddressLoadFailed = false
         state = .loading
         do {
             async let vrfs = browser.vrfs(in: account.namespace)
@@ -73,7 +78,7 @@ final class IPAMWorkspaceModel {
             return generation == loadGeneration && !Task.isCancelled
         } catch {
             guard generation == loadGeneration, !Task.isCancelled else { return false }
-            state = .offline("IPAM is unavailable from the scoped local mirror.")
+            state = .offline("The address space could not be loaded. Sync and try again.")
             return true
         }
     }
@@ -97,6 +102,7 @@ final class IPAMWorkspaceModel {
 
     func selectVRF(_ id: ObjectID) {
         addressGeneration &+= 1
+        clearAddressLoadError()
         selectedVRFID = id
         selectedPrefixID = nil
         addresses = []
@@ -109,6 +115,7 @@ final class IPAMWorkspaceModel {
         addressGeneration &+= 1
         let generation = addressGeneration
         addresses = []
+        clearAddressLoadError()
         selectedVRFID = prefix.vrfID
         selectedPrefixID = id
         validationExplanation = nil
@@ -130,8 +137,15 @@ final class IPAMWorkspaceModel {
             return
         } catch {
             guard generation == addressGeneration, !Task.isCancelled else { return }
+            hasAddressLoadFailed = true
             state = .offline("Addresses are unavailable while offline.")
         }
+    }
+
+    private func clearAddressLoadError() {
+        guard hasAddressLoadFailed else { return }
+        hasAddressLoadFailed = false
+        state = .ready
     }
 
     func beginNewPrefix() {
@@ -151,7 +165,7 @@ final class IPAMWorkspaceModel {
 
     func stagePrefixLayout(removing: Bool = false) async {
         guard let vrfSnapshot = selectedVRF else {
-            state = .unavailable("Select a VRF before staging a prefix layout.")
+            state = .unavailable("Select a VRF first.")
             return
         }
         let current = prefixes.filter { $0.vrfID == vrfSnapshot.id }.map(\.value)
@@ -160,7 +174,7 @@ final class IPAMWorkspaceModel {
             guard let prefixEditorID,
                 current.contains(where: { $0.id == prefixEditorID })
             else {
-                state = .unavailable("Select an existing prefix before staging its removal.")
+                state = .unavailable("Select the prefix to remove.")
                 return
             }
             desired = current.filter { $0.id != prefixEditorID }
@@ -177,7 +191,7 @@ final class IPAMWorkspaceModel {
                 ), proposed.cidr == cidr
             else {
                 validationExplanation = "Use a canonical network CIDR and comma-separated start-end ranges contained by it."
-                state = .unavailable("Correct the prefix layout before staging it.")
+                state = .unavailable("Correct the prefixes first.")
                 return
             }
             desired = current.filter { $0.id != editorID } + [proposed]
@@ -188,7 +202,7 @@ final class IPAMWorkspaceModel {
                 to: vrfSnapshot.value,
                 expectedRevision: vrfSnapshot.revision
             )
-            validationExplanation = "The complete desired prefix layout is valid against VRF revision \(vrfSnapshot.revision)."
+            validationExplanation = "These prefixes fit into the VRF."
             await stage(
                 IPAMWorkOrderRequest(
                     title: draftTitle,
@@ -203,7 +217,7 @@ final class IPAMWorkspaceModel {
                         ))
                 ))
         } catch {
-            validationExplanation = "The complete layout overlaps, crosses VRFs, exceeds its network, or no longer matches the selected revision."
+            validationExplanation = "A prefix overlaps another one, lies outside its network, or the VRF was changed in the meantime."
             state = .conflict("The prefix layout failed deterministic validation.")
         }
     }
@@ -216,7 +230,7 @@ final class IPAMWorkspaceModel {
             prefixEditorID == prefix.id,
             prefixes.contains(prefix)
         else {
-            state = .unavailable("The selected prefix changed. Review the current prefix layout before staging removal.")
+            state = .unavailable("The prefix was changed in the meantime. Check it before you remove it.")
             return
         }
         await stagePrefixLayout(removing: true)

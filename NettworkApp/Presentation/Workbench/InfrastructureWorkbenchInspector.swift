@@ -1,4 +1,5 @@
 import FeatureContracts
+import NetworkModel
 import SwiftUI
 
 struct InfrastructureWorkbenchInspector: View {
@@ -9,7 +10,7 @@ struct InfrastructureWorkbenchInspector: View {
             if let details = inventory.selectedDetails {
                 detailsList(details)
             } else {
-                WorkbenchSelectionGuidance(state: inventory.state, title: "No object selected")
+                WorkbenchSelectionGuidance(state: inventory.selectionState, title: "No object selected")
             }
         }
         .accessibilityIdentifier("workbench.inspector")
@@ -100,7 +101,7 @@ struct WorkbenchAuthorityBadge: View {
         if result.isConflicted { return "Conflict" }
         if result.isPending { return "Pending change" }
         if result.isTombstoned { return "Unavailable" }
-        return "Authoritative"
+        return "Up to date"
     }
 
     private var role: NettworkStatusRole {
@@ -111,53 +112,26 @@ struct WorkbenchAuthorityBadge: View {
     }
 }
 
-struct WorkbenchSummaryRow: View {
-    let title: String
-    let values: [String]
-
-    init(_ title: String, values: [String]) {
-        self.title = title
-        self.values = values
-    }
-
-    init(_ title: String, value: String) {
-        self.init(title, values: [value])
-    }
-
-    var body: some View {
-        LabeledContent(title) {
-            if values.isEmpty {
-                Text("Not recorded")
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(values.joined(separator: "\n"))
-                    .multilineTextAlignment(.trailing)
-            }
-        }
-    }
-}
-
 struct WorkbenchTraceMode: View {
     let details: InventoryObjectDetails?
     let trace: TraceInspectionModel
     let inventory: InventoryExploreModel
+    let onOpenObject: (ObjectID) -> Void
 
     var body: some View {
         if let details, details.result.kind == .port {
-            TraceInspectionScreen(model: trace, startPortID: details.result.id) { objectID in
-                Task { await inventory.select(objectID) }
-            }
-            .id(details.result.id)
-            .accessibilityIdentifier("workbench.trace")
+            TraceInspectionScreen(model: trace, startPortID: details.result.id, onOpenObject: onOpenObject)
+                .id(details.result.id)
+                .accessibilityIdentifier("workbench.trace")
         } else if details != nil {
             ContentUnavailableView(
                 "Select a port to trace",
                 systemImage: "arrow.triangle.branch",
-                description: Text("Trace inspection starts from a selected inventory port.")
+                description: Text("Choose a port in the sidebar. The path to the other end appears here.")
             )
             .accessibilityIdentifier("workbench.trace-guidance")
         } else {
-            WorkbenchSelectionGuidance(state: inventory.state, title: "Select a port to trace")
+            WorkbenchSelectionGuidance(state: inventory.selectionState, title: "Select a port to trace")
         }
     }
 }

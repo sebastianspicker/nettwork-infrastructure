@@ -22,31 +22,31 @@ rg_matches() {
 
 [[ -d "$site_dir" ]] || fail "missing site directory"
 
-required_files=(
-    "index.html"
-    "styles.css"
-    "mock-data.js"
-    "search.js"
-    "app.js"
-    "assets/nettwork-icon-master.png"
-)
+[[ -s "$site_dir/index.html" ]] || fail "missing or empty required file: site/index.html"
 
-for relative_path in "${required_files[@]}"; do
-    file_path="$site_dir/$relative_path"
-    [[ -s "$file_path" ]] || fail "missing or empty required file: site/$relative_path"
-done
+# Every local file the page or its styles name must exist; the page must name some.
+reference_count=0
+while IFS= read -r reference; do
+    [[ -s "$site_dir/$reference" ]] || fail "missing or empty referenced file: site/$reference"
+    reference_count=$((reference_count + 1))
+done < <(
+    rg --no-filename --only-matching --replace '$1' \
+        '(?:src|href)="([^"#:]+\.[a-z]+)"|(?:url\(|@import )"([^"#:]+)"' \
+        --glob '*.{html,css}' "$site_dir" | sort -u
+)
+((reference_count > 0)) || fail "site/index.html references no local files"
 
 while IFS= read -r -d '' file_path; do
     relative_path="${file_path#"$site_dir"/}"
-    case "$relative_path" in
+    case "$(basename "$file_path")" in
         .env | .env.* | *.xcconfig | *.mobileprovision | *.p8 | *.p12 | *.pem | *.key | *.cer | *.secret)
             fail "production configuration or credential file found: site/$relative_path"
             ;;
     esac
 done < <(find "$site_dir" -type f -print0)
 
-if rg_matches -n -i --glob '!*.png' \
-    '(BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]+|AKIA[[:alnum:]]{16})' \
+if rg_matches -n -i --hidden --no-ignore --glob '!*.png' \
+    '(BEGIN ([A-Z]+ )?PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|AKIA[[:alnum:]]{16})' \
     "$site_dir"; then
     fail "possible production secret found in site artifact"
 fi

@@ -44,13 +44,13 @@ struct IPAMAddressAssignmentSection: View {
                 ContentUnavailableView(
                     "Select a prefix",
                     systemImage: "point.3.connected.trianglepath.dotted",
-                    description: Text("Choose a prefix in the VRF hierarchy to search and stage address assignments.")
+                    description: Text("Choose a prefix above to see its addresses and assign them.")
                 )
             }
         } header: {
             Label("Address assignment", systemImage: "link")
         } footer: {
-            Text("Choose an address and interface, then stage the complete relationship set for review.")
+            NettworkFooter("Choose an address and an interface. Nothing changes until the work order is completed.")
         }
     }
 }
@@ -66,6 +66,14 @@ private struct IPAMAddressAssignmentControls: View {
     @Binding var action: AddressAssignmentStagingAction
     @Binding var primaryAddressID: String?
     let stageAssignment: () -> Void
+
+    private var missing: String? {
+        if model.selectedVRF == nil { return "Select a VRF first." }
+        if addressID == nil { return "Select an address first." }
+        if selectedInterface == nil { return "Select an interface first." }
+        return model.missingRequestDetail
+    }
+
     var body: some View {
         IPAMAddressRows(addresses: addresses, selectedAddressID: $addressID, validate: model.validateAddress)
         Picker("Address", selection: $addressID) {
@@ -88,10 +96,11 @@ private struct IPAMAddressAssignmentControls: View {
             primaryAddressID: $primaryAddressID
         )
         if let explanation = model.validationExplanation { Label(explanation, systemImage: "checkmark.shield").font(.footnote).foregroundStyle(.secondary) }
-        Button("Stage address relationship set", action: stageAssignment)
+        IPAMTicketAndStatus(model: model, missing: missing)
+        Button("Add to work orders", action: stageAssignment)
             .buttonStyle(.borderedProminent)
-            .disabled(addressID == nil || selectedInterface == nil || model.selectedVRF == nil)
-            .accessibilityHint("Stages the complete interface assignment relationship set only; it does not change authoritative IPAM data.")
+            .disabled(missing != nil)
+            .accessibilityHint("Nothing changes until the work order is completed.")
     }
 }
 
@@ -149,7 +158,7 @@ private struct IPAMPrimaryAddressPicker: View {
                         selectedAddressID.map { $0 != assignment.addressID } ?? true
                     }
                 ) {
-                    Text($0.addressID).tag($0.addressID as String?)
+                    Text(IPAMAddressText.address(inRecordName: $0.addressID)).tag($0.addressID as String?)
                 }
             }
             .disabled(action == .makePrimary)

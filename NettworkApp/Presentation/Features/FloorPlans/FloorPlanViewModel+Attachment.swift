@@ -236,11 +236,15 @@ extension FloorPlanViewModel {
             let persisted = try await service.loadPersistedFloorPlan(authorization: authorization)
             try Task.checkCancellation()
             guard previewGeneration == generation, attachmentGeneration == nil else { return }
+            // Staged changes stay announced until the plan shows a change, not merely until the screen reappears.
+            if persisted.anchors != anchors { pendingAnchorWorkOrderIDs.removeAll() }
             anchors = persisted.anchors
-            pendingAnchorWorkOrderIDs.removeAll()
             if let preview = persisted.preview {
                 previewState = .rendered(preview)
+            } else if let failure = persisted.previewFailure {
+                previewState = .failed(failure)
             }
+            await loadMissingLabels()
         } catch is CancellationError {
             return
         } catch {

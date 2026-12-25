@@ -30,12 +30,15 @@ struct IPAMRecordCreationSection: View {
                 .disabled(model.selectedVRF == nil)
                 .accessibilityIdentifier("ipam.create.address")
                 .accessibilityHint("Creates an address inside a prefix of the selected VRF.")
+            if model.selectedVRF == nil {
+                Text("Select a VRF to create an address.").font(.footnote).foregroundStyle(.secondary)
+            }
             Button(IPAMRecordCreationKind.vlan.title, systemImage: "plus") { presented = .vlan }
                 .accessibilityIdentifier("ipam.create.vlan")
         } header: {
             Label("Create records", systemImage: "plus.rectangle.on.rectangle")
         } footer: {
-            Text("Each new record is staged as a work order and is created only when that work order completes.")
+            NettworkFooter("The new record is created when its work order is completed.")
         }
     }
 }
@@ -74,10 +77,10 @@ struct IPAMRecordCreationSheet: View {
                         .accessibilityIdentifier("ipam.create.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Stage") { Task { await submit() } }
+                    Button("Add to work orders") { Task { await submit() } }
                         .disabled(isStaging)
                         .accessibilityIdentifier("ipam.create.stage")
-                        .accessibilityHint("Stages a work-order draft only; no authoritative IPAM record is created yet.")
+                        .accessibilityHint("Nothing is created until the work order is completed.")
                 }
             }
         }

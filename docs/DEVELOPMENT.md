@@ -67,9 +67,10 @@ Run commands from the repository root unless stated otherwise.
 | `make format` | Formats maintained Swift, shell, and demo sources |
 | `make check-format` | Checks Swift formatting (general and production configurations) without modifying files; shell and web formatting are checked by `check-scripts` and `check-web` |
 | `make check-scripts` | Runs Ruby syntax, ShellCheck, shfmt, Bash parsing, and script clone detection |
-| `make check-web` | Checks `site/` with ESLint, Prettier, clone detection, and semantic demo validation |
+| `make check-web` | Checks `site/` with ESLint, Prettier, clone detection, and a check of referenced files, secrets, and paths |
 | `make verify-source` | CI source gate; does not build package or app targets |
 | `make verify-package` | `NettworkCore` Swift package build with compiler warnings treated as errors |
+| `make test` | Package tests with warnings treated as errors. The tests are not part of the public repository; without them the target stops with a message |
 | `make verify-native` | Generates the Xcode project, builds the macOS and iOS Simulator apps without signing |
 | `make benchmark` | Release measurements with fixed fixtures; no wall-clock pass/fail thresholds |
 | `make check-architecture` | Exact package dependencies, forbidden imports per target and layer (including attributed and scoped imports), and type-name boundaries between the app layers; requires `rg`, `swift`, and `ruby` |
@@ -81,7 +82,6 @@ For a documentation-only change, run:
 
 ```sh
 make lint-docs
-make check-whitespace
 git diff --check
 ```
 
@@ -179,9 +179,10 @@ make check-web
 python3 -m http.server 4173 --bind 127.0.0.1 --directory site
 ```
 
-The Pages artifact keeps its own files under `site/`. Its validator rejects
-missing required files, common secret material, credential/configuration file
-types, root-absolute assets, and runtime dependencies on screenshots.
+The Pages artifact keeps its own files under `site/`. Its validator checks that
+every file named in the page or its styles exists, and rejects common secret
+material, credential/configuration file types, root-absolute assets, and runtime
+dependencies on screenshots.
 
 README screenshots live in `docs/screenshots/`, outside the Pages artifact.
 Capture them from the local demo using only its bundled sample data. Keep the

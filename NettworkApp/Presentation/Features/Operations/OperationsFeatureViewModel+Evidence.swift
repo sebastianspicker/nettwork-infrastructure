@@ -43,7 +43,10 @@ extension OperationsFeatureViewModel {
         source load: () async throws -> (any OpaqueContentSource)?,
         authorization: AuthorizedOperationContext
     ) async {
+        let draftID = draft.id
         let source: any OpaqueContentSource
+        isLoadingPickedEvidence = true
+        defer { isLoadingPickedEvidence = false }
         do {
             guard let loaded = try await load() else { return }
             source = loaded
@@ -51,7 +54,25 @@ extension OperationsFeatureViewModel {
             fail(error)
             return
         }
+        guard draft.id == draftID else {
+            fail("The open work order changed while the file was loading, so the file was not added. Choose it again for the order you want.")
+            return
+        }
+        isLoadingPickedEvidence = false
         await prepareEvidence(source: source, authorization: authorization)
+    }
+
+    /// The reservation names the evidence and binds its file right afterwards. Once the file is gone, the order could
+    /// never complete, so this is checked with a minute to spare before anything is locked.
+    var hasExpiredEvidence: Bool {
+        let latest = Date.now.addingTimeInterval(60)
+        return evidenceItems.contains { ($0.prepared?.descriptor.stagingExpiresAt ?? .distantFuture) <= latest }
+    }
+
+    /// Removes the row of a preparation that failed or was cancelled; nothing
+    /// was staged for it, so there is nothing to clean up.
+    func dismissUnpreparedEvidence(itemID: UUID) {
+        evidenceItems.removeAll { $0.id == itemID && $0.prepared == nil && $0.state != .preparing }
     }
 
     func cleanupPreparedEvidence(
@@ -146,6 +167,7 @@ extension OperationsFeatureViewModel {
 
     func phase(for reservation: WorkOrderReservationPresentation) -> Phase {
         switch reservation.workOrderStatus {
+        case .executing where reservation.confirmation == .expired: return .executing
         case .reserved, .approved, .executing:
             return reservation.isConfirmedAndFresh ? confirmedPhase(for: reservation.workOrderStatus) : .awaitingConfirmation
         case .completed, .cancelled: return .completed

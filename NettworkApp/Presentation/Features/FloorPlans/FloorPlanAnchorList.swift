@@ -8,7 +8,9 @@ struct FloorPlanAnchorList: View {
     let authorization: OperationsAuthorization
     let objectDestination: (@MainActor (ObjectID) -> AnyView)?
     let onDone: () -> Void
+    let remove: (FloorPlanAnchor) -> Void
     @State private var pendingMove: FloorPlanAnchor?
+    @State private var pendingRemoval: FloorPlanAnchor?
 
     var body: some View {
         NavigationStack {
@@ -17,14 +19,13 @@ struct FloorPlanAnchorList: View {
                     NettworkEmptyState(
                         "No anchors to show",
                         systemImage: "mappin.slash",
-                        message: "Choose infrastructure from the floor-plan workspace to stage its first anchor."
+                        message: "Choose an object on the floor plan screen and add it."
                     )
                     .listRowSeparator(.hidden)
                 } else {
                     Section("Anchors") {
                         ForEach(model.filteredAnchors) { anchor in
-                            let label = model.labels[anchor.objectID] ?? anchor.objectID.description
-                            anchorRow(anchor, label: label)
+                            anchorRow(anchor, label: model.label(for: anchor))
                         }
                     }
                 }
@@ -34,10 +35,11 @@ struct FloorPlanAnchorList: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", action: onDone) }
             }
         }
+        .floorPlanAnchorRemovalDialog(anchor: $pendingRemoval, label: model.label, remove: remove)
         .sheet(item: $pendingMove) { anchor in
             FloorPlanAnchorPositionEditor(
                 anchor: anchor,
-                label: model.labels[anchor.objectID] ?? anchor.objectID.description
+                label: model.label(for: anchor)
             ) { x, y in
                 Task {
                     await model.move(
@@ -73,6 +75,14 @@ struct FloorPlanAnchorList: View {
             .buttonStyle(.bordered)
             .disabled(!authorization.permitsPrivilegedAction || model.isAnchorActionInFlight)
             .accessibilityLabel("Move \(label)")
+            Button(role: .destructive) {
+                pendingRemoval = anchor
+            } label: {
+                Label("Remove anchor", systemImage: "trash").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!authorization.permitsPrivilegedAction || model.isAnchorActionInFlight)
+            .accessibilityLabel("Remove \(label)")
         }
     }
 }

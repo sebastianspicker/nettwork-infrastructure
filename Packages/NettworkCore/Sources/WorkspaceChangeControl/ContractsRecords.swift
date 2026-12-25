@@ -195,7 +195,7 @@ public struct CloudRecordAssetDescriptor: Codable, Hashable, Sendable {
     }
 
     public static func sha256(for bytes: Data) -> String {
-        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        SHA256.hash(data: bytes).lowercaseHexadecimal
     }
 }
 

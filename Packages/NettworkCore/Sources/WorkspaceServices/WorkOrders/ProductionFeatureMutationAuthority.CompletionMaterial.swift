@@ -16,7 +16,7 @@ extension ProductionFeatureMutationAuthority {
     ) async throws -> ProductionMutationMaterial {
         let evidenceAssertions = try await evidenceBindingAssertions(for: current, in: namespace)
         let lockTombstones = try ResourceReservationLockFactory.tombstones(for: current, deletedAt: trusted.actorSnapshot.capturedAt)
-        let lockPreconditions = try await completionLockPreconditions(lockTombstones, in: namespace)
+        let lockPreconditions = try await completionLockPreconditions(for: current, namespace: namespace)
         let material = try await completionMaterializer.materializeCompletion(of: current, at: trusted.actorSnapshot.capturedAt, in: namespace)
         try validateCompletionMaterial(material, current: current, namespace: namespace)
         var allTombstones = material.tombstones
@@ -34,12 +34,14 @@ extension ProductionFeatureMutationAuthority {
         )
     }
 
-    func completionLockPreconditions(
-        _ tombstones: [AuthoritativeTombstone], in namespace: PersistenceNamespace
+    /// Every lock must still be there and belong to this order. The work may take longer than the reservation window,
+    /// so the locks are what proves that nobody else changed the resources meanwhile.
+    private func completionLockPreconditions(
+        for workOrder: WorkOrder, namespace: PersistenceNamespace
     ) async throws -> [ResourceKey: MutationPrecondition] {
         var result: [ResourceKey: MutationPrecondition] = [:]
-        for tombstone in tombstones {
-            result[tombstone.resourceKey] = try await materializationPrecondition(for: tombstone.resourceKey, in: namespace)
+        for held in try await heldLocks(of: workOrder, namespace: namespace) {
+            result[held.lock.id] = .exactSystemFields(held.lock.id, held.precondition)
         }
         return result
     }

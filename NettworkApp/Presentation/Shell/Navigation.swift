@@ -1,4 +1,5 @@
 import Foundation
+import NetworkModel
 import Observation
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
@@ -66,6 +67,10 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 enum AppRoute: Hashable {
     case section(AppSection)
     case object(UUID)
+    /// The cable path that starts at a port.
+    case trace(ObjectID)
+    /// The rack view, scoped to an object in it.
+    case rack(ObjectID)
 
     init?(url: URL) {
         guard url.scheme?.lowercased() == "nettwork", url.host?.lowercased() == "object" else {
@@ -88,12 +93,30 @@ struct DeepLinkRequest: Equatable {
 @MainActor
 @Observable
 final class AppRouter {
-    var selectedSection: AppSection? = .explore
+    var selectedSection: AppSection? = .explore {
+        didSet {
+            guard selectedSection != oldValue, let mode = selectedSection.flatMap(WorkbenchObjectMode.init(section:)) else { return }
+            workbenchMode = mode
+        }
+    }
+    /// The view of the chosen object. History belongs to no section, so it is kept separately.
+    var workbenchMode: WorkbenchObjectMode = .overview
     var deepLinkRequest: DeepLinkRequest?
+    /// Navigation of the compact shell. It lives here so rotating or resizing the window does not lose it.
+    var compactTab: CompactTab = .explore
+    var compactPaths: [CompactTab: [AppRoute]] = [:]
 
     func handle(url: URL) {
         guard let route = AppRoute(url: url) else { return }
         selectedSection = .explore
         deepLinkRequest = DeepLinkRequest(route: route)
+    }
+
+    /// Opening an object keeps the current view of the workbench. Only a tool such as Labels gives way to the overview.
+    func openObject() {
+        guard let selectedSection, WorkbenchObjectMode(section: selectedSection) != nil else {
+            selectedSection = .explore
+            return
+        }
     }
 }

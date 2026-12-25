@@ -11,7 +11,7 @@ extension IPAMWorkspaceModel {
         guard !request.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !request.ticketID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            state = .unavailable("A work-order title and ticket are required before staging an IPAM request.")
+            state = .unavailable("Enter a title and a ticket first.")
             return false
         }
         isStaging = true
@@ -20,12 +20,12 @@ extension IPAMWorkspaceModel {
             let id = try await drafts.stage(request, in: account.namespace)
             stagedWorkOrderID = id
             await onStagedWorkOrder?(id)
-            state = .pending("IPAM changes are staged in work order \(id.description). Authoritative IPAM data has not changed.")
+            state = .pending("Added to Work Orders. Nothing is changed until the work order is completed.")
             return true
         } catch {
             state = StagingFailurePresentation.state(
                 for: error,
-                conflictMessage: "The VRF revision changed or the proposed resources conflict. Review the planned request before retrying.")
+                conflictMessage: "The VRF was changed in the meantime, or another work order uses the same records. Check the change and try again.")
             return false
         }
     }

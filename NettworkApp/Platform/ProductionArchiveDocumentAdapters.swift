@@ -44,12 +44,13 @@ final class ProductionArchivePackageEntrySource: ArchiveEntrySource, ArchiveEntr
 
         let didStartAccess = url.startAccessingSecurityScopedResource()
         do {
-            let root = url.standardizedFileURL
-            let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            // Check the picked item itself before resolving, so a symbolic link is not followed.
+            let picked = URL(fileURLWithPath: url.standardizedFileURL.path, isDirectory: false)
+            let values = try picked.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else {
                 throw ProductionArchiveDocumentAdapterError.invalidPackage
             }
-            let index = try Self.makeIndex(root: root)
+            let index = try Self.makeIndex(root: url.resolvingSymlinksInPath().standardizedFileURL)
             self.chunkSize = chunkSize
             orderedEntries = index.entries
             entriesByPath = index.entriesByPath
@@ -157,10 +158,13 @@ final class ProductionArchivePackageEntrySource: ArchiveEntrySource, ArchiveEntr
 
     private static func relativePath(for url: URL, root: URL) throws -> String {
         let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard url.path.hasPrefix(rootPath) else {
+        // Resolve only the parent: a symlink leaf must be classified as a symlink, not followed.
+        let canonicalPath = url.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).standardizedFileURL.path
+        guard canonicalPath.hasPrefix(rootPath) else {
             throw ProductionArchiveDocumentAdapterError.unsafePackageEntry(url.path)
         }
-        return try ArchivePathPolicy.normalized(String(url.path.dropFirst(rootPath.count)))
+        return try ArchivePathPolicy.normalized(String(canonicalPath.dropFirst(rootPath.count)))
     }
 }
 

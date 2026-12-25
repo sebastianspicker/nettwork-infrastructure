@@ -31,16 +31,15 @@ struct FloorPlanAnchorControls: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button("Add anchor", action: addSelected)
-                    .keyboardShortcut("a", modifiers: [.command])
                     .disabled(selectedObject == nil || !permitsPrivilegedAction || isActionInFlight)
                     .accessibilityIdentifier("floor-plan.add-anchor")
             }
-            DisclosureGroup("Advanced: enter opaque object identifier") {
+            DisclosureGroup("Add by identifier") {
                 adaptiveLayout {
-                    TextField("Object UUID", text: $rawObjectID)
+                    TextField("Object identifier", text: $rawObjectID)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("floor-plan.new-anchor-object")
-                    Button("Add by identifier", action: addByIdentifier)
+                    Button("Add", action: addByIdentifier)
                         .disabled(!hasValidIdentifier || !permitsPrivilegedAction || isActionInFlight)
                 }
             }
@@ -92,7 +91,7 @@ struct FloorPlanAnchorPositionEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Stage move") {
+                    Button("Plan move") {
                         save(Double(horizontalPercent) / 100, Double(verticalPercent) / 100)
                         dismiss()
                     }
@@ -100,6 +99,14 @@ struct FloorPlanAnchorPositionEditor: View {
             }
         }
     }
+}
+
+/// Where a marker was dropped, waiting for confirmation.
+struct FloorPlanPendingMove: Identifiable {
+    let anchor: FloorPlanAnchor
+    let x: Double
+    let y: Double
+    var id: ObjectID { anchor.id }
 }
 
 struct FloorPlanAnchorRemovalDialog: ViewModifier {
@@ -120,8 +127,7 @@ struct FloorPlanAnchorRemovalDialog: ViewModifier {
                 .accessibilityIdentifier("floor-plan.remove-anchor.cancel")
         } message: { anchor in
             Text(
-                "Remove the anchor for \(label(anchor))? "
-                    + "This stages a work order; it does not change the authoritative floor plan directly."
+                "Adds a work order that removes the marker for \(label(anchor)). The plan changes when it is completed."
             )
         }
     }

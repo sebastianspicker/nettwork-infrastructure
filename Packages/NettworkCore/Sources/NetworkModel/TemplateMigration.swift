@@ -112,9 +112,16 @@ public enum TemplateMigration {
         let desired = try materializedPort(
             id: current.id, deviceID: deviceID, template: target, customFields: current.customFields, availability: current.availability)
         let changed = source != target || current != desired
+        let disconnects = changed && !keepsCables(from: current, to: desired)
         return TemplatePortMigrationImpact(
-            templatePortID: templatePortID, action: changed ? .reconfigure : .retain, requiresCableReview: changed, currentPort: current, desiredPort: desired,
-            connectedCableIDs: changed ? connectedCableIDs(for: current.id, in: cables) : [])
+            templatePortID: templatePortID, action: changed ? .reconfigure : .retain, requiresCableReview: disconnects,
+            currentPort: current, desiredPort: desired, connectedCableIDs: disconnects ? connectedCableIDs(for: current.id, in: cables) : [])
+    }
+
+    /// A cable stays plugged in when only the name, order or custom fields of its port change.
+    public static func keepsCables(from current: Port, to desired: Port) -> Bool {
+        current.medium == desired.medium && current.connector == desired.connector && current.face == desired.face
+            && current.fiberMode == desired.fiberMode && current.availability == desired.availability
     }
 
     /// Compatibility for portless templates only. A caller must provide exact

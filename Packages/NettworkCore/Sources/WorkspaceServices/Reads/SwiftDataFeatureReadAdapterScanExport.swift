@@ -10,12 +10,34 @@ import Persistence
 import WorkspaceChangeControl
 
 extension SwiftDataFeatureReadAdapter {
-    public func labels(in namespace: PersistenceNamespace, limit: Int) async throws -> [PrivacySafeLabel] {
+    public func labels(in namespace: PersistenceNamespace, matching searchText: String, limit: Int) async throws -> PrivacySafeLabelPage {
         let projection = try await readProjection(in: namespace)
         let boundedLimit = min(max(limit, 1), PrivacySafeLabelValidator.maximumLabels)
+        let search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches =
+            Self.labelCandidates(in: projection)
+            .filter { !projection.hasPendingWork(for: .object($0.0)) && !projection.hasConflict(for: .object($0.0)) }
+            .compactMap { objectID, assetCode -> PrivacySafeLabel? in
+                let checkText = String(objectID.description.replacingOccurrences(of: "-", with: "").prefix(8)).uppercased()
+                let label = PrivacySafeLabel(objectID: objectID, assetCode: assetCode, checkText: checkText)
+                guard (try? PrivacySafeLabelValidator.validate(label)) != nil else { return nil }
+                return label
+            }
+            .filter {
+                search.isEmpty || $0.assetCode.value.localizedCaseInsensitiveContains(search)
+                    || $0.checkText.localizedCaseInsensitiveContains(search)
+            }
+            .sorted {
+                if $0.assetCode != $1.assetCode { return $0.assetCode < $1.assetCode }
+                return $0.objectID < $1.objectID
+            }
+        return PrivacySafeLabelPage(labels: Array(matches.prefix(boundedLimit)), hasMore: matches.count > boundedLimit)
+    }
+
+    private static func labelCandidates(in projection: MirrorProjection) -> [(ObjectID, AssetCode)] {
         let topologyTombstones = Set(projection.topology.tombstones.map(\.id))
         let hierarchyTombstones = Set(projection.hierarchy.tombstones.map(\.id))
-        let candidates: [(ObjectID, AssetCode)] =
+        return
             projection.topology.devices
             .filter { !topologyTombstones.contains($0.id) }
             .map { ($0.id, $0.assetCode) }
@@ -25,22 +47,6 @@ extension SwiftDataFeatureReadAdapter {
             + projection.hierarchy.racks
             .filter { $0.deletedAt == nil && !hierarchyTombstones.contains($0.id) }
             .map { ($0.id, $0.assetCode) }
-
-        return
-            candidates
-            .filter { !projection.hasPendingWork(for: .object($0.0)) && !projection.hasConflict(for: .object($0.0)) }
-            .compactMap { objectID, assetCode -> PrivacySafeLabel? in
-                let checkText = String(objectID.description.replacingOccurrences(of: "-", with: "").prefix(8)).uppercased()
-                let label = PrivacySafeLabel(objectID: objectID, assetCode: assetCode, checkText: checkText)
-                guard (try? PrivacySafeLabelValidator.validate(label)) != nil else { return nil }
-                return label
-            }
-            .sorted {
-                if $0.assetCode != $1.assetCode { return $0.assetCode < $1.assetCode }
-                return $0.objectID < $1.objectID
-            }
-            .prefix(boundedLimit)
-            .map { $0 }
     }
 
     public func exportCSV(authorization: AuthorizedOperationContext) async throws -> CSVWorkspaceExportDocument {

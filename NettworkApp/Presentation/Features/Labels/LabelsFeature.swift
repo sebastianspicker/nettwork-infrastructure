@@ -58,8 +58,12 @@ final class LabelSheetModel {
         }
     }
     var selectedPreset: LabelSheetPreset = .standard
+    /// The objects shown for the current search, at most one PDF's worth.
     private(set) var labels: [PrivacySafeLabel] = []
-    private(set) var selectedObjectIDs = Set<ObjectID>()
+    private(set) var hasMoreMatches = false
+    var searchText = ""
+    /// Kept by value so selected objects stay selected while the search hides them.
+    private var selection: [ObjectID: PrivacySafeLabel] = [:]
     private(set) var state: InventoryPresentationState = .loading
     private(set) var document: LabelPDFDocument?
 
@@ -77,38 +81,53 @@ final class LabelSheetModel {
         self.printer = printer
     }
 
+    var selectedObjectIDs: Set<ObjectID> { Set(selection.keys) }
+
     var selectedLabels: [PrivacySafeLabel] {
-        labels.filter { selectedObjectIDs.contains($0.objectID) }
+        selection.values.sorted { ($0.assetCode, $0.objectID) < ($1.assetCode, $1.objectID) }
     }
 
     func load() async {
         guard !Task.isCancelled else { return }
-        loadGeneration &+= 1
-        let generation = loadGeneration
         invalidateDocument()
         labels = []
-        selectedObjectIDs = []
+        selection = [:]
+        hasMoreMatches = false
         state = .loading
+        guard let loaded = await fetch() else { return }
+        select(loaded)
+    }
+
+    func search() async {
+        _ = await fetch()
+    }
+
+    /// Replaces the shown list; nil when the request failed or a newer one took over.
+    private func fetch() async -> [PrivacySafeLabel]? {
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let requestedText = searchText
         do {
-            let loaded = try PrivacySafeLabelValidator.validated(
-                await source.labels(in: account.namespace, limit: PrivacySafeLabelValidator.maximumLabels)
-            )
-            guard generation == loadGeneration, !Task.isCancelled else { return }
+            let page = try await source.labels(
+                in: account.namespace, matching: requestedText, limit: PrivacySafeLabelValidator.maximumLabels)
+            let loaded = try PrivacySafeLabelValidator.validated(page.labels)
+            guard generation == loadGeneration, !Task.isCancelled else { return nil }
             labels = loaded
-            selectedObjectIDs = Set(labels.map(\.objectID))
-            state = labels.isEmpty ? .empty : .ready
+            hasMoreMatches = page.hasMore
+            state = loaded.isEmpty && requestedText.isEmpty ? .empty : .ready
+            return loaded
         } catch is CancellationError {
-            return
-        } catch is PrivacySafeLabelValidationError {
-            guard generation == loadGeneration, !Task.isCancelled else { return }
-            labels = []
-            selectedObjectIDs = []
-            state = .quarantined("The label source returned a payload outside the privacy-safe label contract.")
+            return nil
         } catch {
-            guard generation == loadGeneration, !Task.isCancelled else { return }
+            guard generation == loadGeneration, !Task.isCancelled else { return nil }
             labels = []
-            selectedObjectIDs = []
-            state = .offline("Labels are unavailable from the scoped local mirror.")
+            selection = [:]
+            hasMoreMatches = false
+            state =
+                error is PrivacySafeLabelValidationError
+                ? .quarantined("The label source returned a payload outside the privacy-safe label contract.")
+                : .offline("The labels could not be loaded. Sync and try again.")
+            return nil
         }
     }
 
@@ -119,22 +138,24 @@ final class LabelSheetModel {
     }
 
     func toggleSelection(for label: PrivacySafeLabel) {
-        if selectedObjectIDs.contains(label.objectID) {
-            selectedObjectIDs.remove(label.objectID)
-        } else {
-            selectedObjectIDs.insert(label.objectID)
+        if selection.removeValue(forKey: label.objectID) == nil {
+            selection[label.objectID] = label
         }
         invalidateDocument()
     }
 
     func selectAll() {
-        selectedObjectIDs = Set(labels.map(\.objectID))
+        select(labels)
         invalidateDocument()
     }
 
     func clearSelection() {
-        selectedObjectIDs = []
+        selection = [:]
         invalidateDocument()
+    }
+
+    private func select(_ added: [PrivacySafeLabel]) {
+        for label in added { selection[label.objectID] = label }
     }
 
     private func invalidateDocument() {
@@ -152,6 +173,11 @@ final class LabelSheetModel {
             state = .unavailable("Select at least one privacy-safe label before generating a PDF.")
             return
         }
+        guard requestedLabels.count <= PrivacySafeLabelValidator.maximumLabels else {
+            state = .unavailable(
+                "One PDF holds up to \(PrivacySafeLabelValidator.maximumLabels) labels. Clear some of the selection.")
+            return
+        }
         do {
             let generated = try await generator.makePDF(labels: requestedLabels, configuration: requestedConfiguration)
             guard generation == documentGeneration, !Task.isCancelled else { return }
@@ -161,7 +187,7 @@ final class LabelSheetModel {
             return
         } catch {
             guard generation == documentGeneration, !Task.isCancelled else { return }
-            state = .quarantined("The PDF could not be produced. Labels include only opaque routes, asset codes, and check text.")
+            state = .quarantined(error.localizedDescription)
         }
     }
 

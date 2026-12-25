@@ -19,9 +19,10 @@ final class AppDependencies {
     init(
         syncStatus: WorkspaceShellState.SyncStatus = .loading,
         features: AppFeatureRegistry,
-        bootstrapService: any AppBootstrapServing
+        bootstrapService: any AppBootstrapServing,
+        offersStartupRetry: Bool = false
     ) {
-        shell = WorkspaceShellState(syncStatus: syncStatus, features: features)
+        shell = WorkspaceShellState(syncStatus: syncStatus, features: features, offersStartupRetry: offersStartupRetry)
         self.bootstrapService = bootstrapService
         shell.onSynchronizeRequest = { [weak self] in
             await self?.synchronizeForeground()
@@ -30,9 +31,12 @@ final class AppDependencies {
 
     convenience init(
         syncStatus: WorkspaceShellState.SyncStatus = .loading,
-        bootstrapService: any AppBootstrapServing
+        bootstrapService: any AppBootstrapServing,
+        offersStartupRetry: Bool = false
     ) {
-        self.init(syncStatus: syncStatus, features: .unconfigured, bootstrapService: bootstrapService)
+        self.init(
+            syncStatus: syncStatus, features: .unconfigured, bootstrapService: bootstrapService,
+            offersStartupRetry: offersStartupRetry)
     }
 
     convenience init(syncStatus: WorkspaceShellState.SyncStatus = .loading) {
@@ -70,14 +74,19 @@ final class AppDependencies {
     private func apply(_ outcome: AppBootstrapOutcome) {
         switch outcome {
         case .ready(let receipt):
-            lastSyncReceipt = receipt
+            adopt(receipt)
             shell.syncStatus = .ready
         case .attention(let receipt):
-            lastSyncReceipt = receipt
+            adopt(receipt)
             shell.syncStatus = .attention(reason: receipt.failures.map(\.message).joined(separator: " "))
         case .offline(let reason):
             lastSyncReceipt = nil
             shell.syncStatus = .offline(reason: reason)
         }
+    }
+
+    private func adopt(_ receipt: SyncReceipt) {
+        lastSyncReceipt = receipt
+        if receipt.downloadedRecordCount > 0 { shell.workspaceDataChanged() }
     }
 }

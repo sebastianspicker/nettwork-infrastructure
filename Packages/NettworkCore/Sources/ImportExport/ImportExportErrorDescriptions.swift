@@ -37,6 +37,8 @@ extension CSVWorkspaceExportError: LocalizedError {
         switch self {
         case .nonFiniteNumber:
             "A value in the workspace is not a valid number, so the export was stopped. Correct the value and export again."
+        case .valueTooLarge(let table):
+            "An entry in the table \(table) is too large for CSV. Export an archive instead."
         }
     }
 }

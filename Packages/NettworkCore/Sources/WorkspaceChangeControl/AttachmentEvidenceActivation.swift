@@ -140,7 +140,7 @@ public struct AttachmentEvidenceBindingRecord: Codable, Hashable, Sendable {
 
     public static func evidenceDigest(for bytes: Data) -> String {
         let domain = Data("netzwerkdoku.content-safety.sanitized.v1\0evidence\0".utf8)
-        return SHA256.hash(data: domain + bytes).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: domain + bytes).lowercaseHexadecimal
     }
 }
 

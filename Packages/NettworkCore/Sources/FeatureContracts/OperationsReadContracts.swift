@@ -13,6 +13,17 @@ public struct AuditEventPresentation: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Newest matches first; `isTruncated` says that further matches were left out.
+public struct AuditSearchResult: Equatable, Sendable {
+    public let events: [AuditEventPresentation]
+    public let isTruncated: Bool
+
+    public init(events: [AuditEventPresentation], isTruncated: Bool = false) {
+        self.events = events
+        self.isTruncated = isTruncated
+    }
+}
+
 public struct OperationsReport: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -88,7 +99,7 @@ public struct SyncMirrorPresentation: Equatable, Sendable {
 
 @MainActor
 public protocol OperationsReadModel {
-    func auditEvents(matching query: String) async throws -> [AuditEventPresentation]
+    func auditEvents(matching query: String) async throws -> AuditSearchResult
     func reports() async throws -> [OperationsReport]
     func syncHealth() async throws -> SyncHealthPresentation
     func workspaceAccess() async throws -> WorkspaceAccessPresentation

@@ -221,13 +221,17 @@ public struct ProductionFloorPlanFeatureService: FloorPlanFeatureService {
             throw ProductionFloorPlanServiceError.staleAuthorization
         }
         let projection = try await readProjection.floorPlan(for: floorID, in: account.namespace)
-        let preview: FloorPlanPreview?
-        if let asset = projection.asset {
-            preview = try await boundPreviewRenderer.renderBoundFloorPlan(asset, authorization: authorization)
-        } else {
-            preview = nil
+        guard let asset = projection.asset else {
+            return PersistedFloorPlanPresentation(anchors: projection.anchors, preview: nil)
         }
-        return PersistedFloorPlanPresentation(anchors: projection.anchors, preview: preview)
+        do {
+            let preview = try await boundPreviewRenderer.renderBoundFloorPlan(asset, authorization: authorization)
+            return PersistedFloorPlanPresentation(anchors: projection.anchors, preview: preview)
+        } catch let error as ContentSafetyError {
+            // The drawing cannot be decoded. The markers are still correct, so show them without it.
+            return PersistedFloorPlanPresentation(
+                anchors: projection.anchors, preview: nil, previewFailure: error.localizedDescription)
+        }
     }
 
     public func saveNormalizedAnchor(_ anchor: FloorPlanAnchor, authorization: OperationsAuthorization) async throws -> ObjectID {

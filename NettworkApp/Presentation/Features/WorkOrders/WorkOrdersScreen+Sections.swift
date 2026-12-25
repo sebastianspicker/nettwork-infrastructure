@@ -6,26 +6,54 @@ import WorkspaceChangeControl
 
 struct WorkOrderDraftSelectionSection: View {
     @Bindable var model: OperationsFeatureViewModel
+    @State private var pendingDeletion: ObjectID?
 
     var body: some View {
         if !model.stagedDrafts.isEmpty {
-            Section("Staged feature work") {
-                ForEach(model.stagedDrafts) { staged in
-                    Button {
-                        model.selectStagedDraft(staged.id)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(staged.title)
-                                Text(staged.id.description).font(.caption.monospaced()).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if staged.id == model.draft.id { Image(systemName: "checkmark.circle.fill") }
-                        }
+            Section("Planned changes") {
+                ForEach(model.stagedDrafts, content: row)
+            }
+        }
+    }
+
+    /// Two buttons share the row, so both are borderless; otherwise a tap anywhere would trigger both.
+    private func row(_ staged: WorkOrderDraft) -> some View {
+        HStack {
+            Button {
+                model.selectStagedDraft(staged.id)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(staged.title)
+                        Text(staged.ticket.isEmpty ? "No ticket yet" : staged.ticket).font(.caption).foregroundStyle(.secondary)
                     }
-                    .disabled(!model.canSelectStagedDraft)
-                    .accessibilityIdentifier("work-order.select-staged-draft")
+                    Spacer()
+                    if staged.id == model.draft.id { Image(systemName: "checkmark.circle.fill") }
                 }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(!model.canSelectStagedDraft)
+            .accessibilityIdentifier("work-order.select-staged-draft")
+            Button(role: .destructive) {
+                pendingDeletion = staged.id
+            } label: {
+                Label("Delete \(staged.title)", systemImage: "trash").labelStyle(.iconOnly)
+                    .frame(minWidth: NettworkSpacing.minimumControlSize, minHeight: NettworkSpacing.minimumControlSize)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!model.canDiscardStagedDraft(staged.id))
+            .accessibilityIdentifier("work-order.delete-staged-draft")
+            .confirmationDialog(
+                "Delete this planned change?",
+                isPresented: Binding(get: { pendingDeletion == staged.id }, set: { if !$0 { pendingDeletion = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Delete planned change", role: .destructive) { Task { await model.discardStagedDraft(staged.id) } }
+                    .accessibilityIdentifier("work-order.delete-staged-draft.confirm")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("“\(staged.title)” is removed from this device. The documented network does not change.")
             }
         }
     }
@@ -39,6 +67,11 @@ struct WorkOrderDraftFieldsSection: View {
             Text("Describe the planned change and how to reverse it before validating the work order.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            if model.isBlankDraft {
+                Text("Nothing is planned yet. Plan a change in Racks, IPAM or Templates, then select it here.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             TextField("Work order title", text: $model.draft.title).accessibilityIdentifier("work-order.title")
             Picker("Change type", selection: $model.draft.kind) {
                 Text("Connect").tag(WorkOrderKind.connect)
@@ -55,7 +88,7 @@ struct WorkOrderDraftFieldsSection: View {
             LabeledContent("Affected resources", value: "\(model.draft.resourceKeys.count)")
             LabeledContent("Evidence items", value: "\(model.draft.evidence.count)")
         }
-        .disabled(!model.canEditDraft)
+        .disabled(!model.canEditDraft || model.isBlankDraft)
     }
 }
 
@@ -67,7 +100,11 @@ struct WorkOrderEvidenceSection: View {
 
     var body: some View {
         Section("Evidence") {
-            Button("Prepare evidence", action: prepareEvidence).disabled(!model.canPrepareEvidence).accessibilityIdentifier("work-order.prepare-evidence")
+            Button("Prepare evidence", action: prepareEvidence).disabled(!model.canPrepareEvidence || model.isLoadingPickedEvidence)
+                .accessibilityIdentifier("work-order.prepare-evidence")
+            if model.isLoadingPickedEvidence {
+                ProgressView("Loading the chosen file")
+            }
             Text("Evidence is checked and prepared before it is attached to this work order.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -98,8 +135,12 @@ private struct WorkOrderEvidenceRow: View {
                     .accessibilityIdentifier("work-order.evidence-hash")
             }
             WorkOrderEvidenceStatus(state: item.state)
+            if item.prepared == nil, item.state != .preparing {
+                Button("Dismiss") { model.dismissUnpreparedEvidence(itemID: item.id) }
+                    .accessibilityIdentifier("work-order.dismiss-evidence")
+            }
             if item.state.allowsEvidenceCleanup, model.reservation == nil, item.prepared != nil {
-                Button("Discard staged evidence", role: .destructive) { pendingDiscard = item }.accessibilityIdentifier("work-order.cleanup-evidence")
+                Button("Discard evidence", role: .destructive) { pendingDiscard = item }.accessibilityIdentifier("work-order.cleanup-evidence")
             }
             if item.state.allowsEvidenceCleanup, model.reservation?.isConfirmedAndFresh == true, item.prepared != nil {
                 Button("Retry evidence binding") {
@@ -145,7 +186,6 @@ struct WorkOrderValidationSection: View {
             Button("Validate exact intent") {
                 Task { await model.validate(using: authorization) }
             }
-            .keyboardShortcut("v", modifiers: [.command])
             .disabled(!model.canValidate)
             .accessibilityIdentifier("work-order.validate")
             WorkOrderValidationSummary(validation: model.validation)
@@ -154,7 +194,7 @@ struct WorkOrderValidationSection: View {
             }
             .disabled(!model.canReserve || !authorization.permitsPrivilegedAction)
             .accessibilityIdentifier("work-order.reserve")
-            WorkOrderReservationSummary(reservation: model.reservation)
+            WorkOrderReservationSummary(reservation: model.reservation, hasStarted: model.phase == .executing)
             if model.reservation?.isConfirmedAndFresh == false {
                 Button("Refresh reservation confirmation") {
                     Task { await model.refreshReservation(using: authorization, evidenceAuthorization: evidenceAuthorization) }
@@ -198,81 +238,34 @@ private struct WorkOrderValidationSummary: View {
 
 private struct WorkOrderReservationSummary: View {
     let reservation: WorkOrderReservationPresentation?
+    /// Started work keeps its locks, so running out of time only matters before the start.
+    let hasStarted: Bool
     var body: some View {
         if let reservation {
-            switch reservation.confirmation {
-            case .pending:
-                Label("Reservation pending CloudKit confirmation", systemImage: "clock.badge.exclamationmark")
-                    .foregroundStyle(NettworkStatusRole.pending.color)
-            case .confirmed:
-                Label("Reservation confirmed until \(reservation.expiresAt.formatted(date: .omitted, time: .shortened))", systemImage: "checkmark.seal")
-                    .foregroundStyle(NettworkStatusRole.reserved.color)
-            case .expired:
-                Label("Reservation expired. Release it, then reserve a fresh copy.", systemImage: "clock.badge.xmark")
-                    .foregroundStyle(NettworkStatusRole.conflict.color)
-            case .rejected(let reason):
-                Label(reason, systemImage: "xmark.octagon")
-                    .foregroundStyle(NettworkStatusRole.conflict.color)
+            // Redraws once when the reservation runs out.
+            TimelineView(.explicit([.now, reservation.expiresAt])) { _ in
+                status(reservation)
             }
         }
     }
-}
 
-struct WorkOrderExecutionSection: View {
-    @Bindable var model: OperationsFeatureViewModel
-    let authorization: OperationsAuthorization
-    var body: some View {
-        Section("Approval and execution") {
-            Text("Request approval after reservation. Start work only after the confirmed reservation is current, then complete it with bound evidence.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Button("Request approval") {
-                Task { await model.requestApproval(using: authorization) }
-            }
-            .disabled(!model.canRequestApproval || !authorization.permitsPrivilegedAction)
-            .accessibilityIdentifier("work-order.request-approval")
-            Button("Begin confirmed execution") {
-                Task { await model.beginExecution(using: authorization) }
-            }
-            .keyboardShortcut(.return, modifiers: [.command])
-            .disabled(!model.canExecute || !authorization.permitsPrivilegedAction)
-            .accessibilityIdentifier("work-order.begin-execution")
-            Button("Complete with evidence") {
-                Task { await model.complete(using: authorization) }
-            }
-            .disabled(!model.canComplete || !authorization.permitsPrivilegedAction)
-            .accessibilityIdentifier("work-order.complete")
-            if model.hasUnboundPreparedEvidence {
-                Label("Prepared evidence must bind before completion.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(NettworkStatusRole.pending.color)
-                    .accessibilityIdentifier("work-order.evidence-unbound")
-            }
-        }
-    }
-}
-
-struct WorkOrderSafetySection: View {
-    @Bindable var model: OperationsFeatureViewModel
-    let authorization: OperationsAuthorization
-    @Binding var showCancellation: Bool
-    @Binding var showCancellationResolution: Bool
-    var body: some View {
-        Section("Safety") {
-            Button("Request cancellation", role: .destructive) {
-                showCancellation = true
-            }
-            .disabled(!model.canRequestCancellation || !authorization.permitsPrivilegedAction)
-            .accessibilityIdentifier("work-order.request-cancellation")
-            if model.canResolveCancellation {
-                Button("Resolve cancellation", role: .destructive) {
-                    showCancellationResolution = true
-                }
-                .disabled(!authorization.permitsPrivilegedAction)
-                .accessibilityIdentifier("work-order.resolve-cancellation")
-            }
-            Text("Cancellation releases require separate authorized resolution. Pending work stays visibly pending until the service confirms it.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+    @ViewBuilder private func status(_ reservation: WorkOrderReservationPresentation) -> some View {
+        switch reservation.confirmation {
+        case .pending:
+            Label("Reservation not confirmed yet", systemImage: "clock.badge.exclamationmark")
+                .foregroundStyle(NettworkStatusRole.pending.color)
+        case .confirmed where reservation.isConfirmedAndFresh:
+            Label("Reservation confirmed until \(reservation.expiresAt.formatted(date: .omitted, time: .shortened))", systemImage: "checkmark.seal")
+                .foregroundStyle(NettworkStatusRole.reserved.color)
+        case .confirmed where hasStarted, .expired where hasStarted:
+            Label("Reserved time is over. The resources stay locked for this order.", systemImage: "clock.badge.exclamationmark")
+                .foregroundStyle(NettworkStatusRole.pending.color)
+        case .confirmed, .expired:
+            Label("Reservation expired. Release it, then reserve a fresh copy.", systemImage: "clock.badge.xmark")
+                .foregroundStyle(NettworkStatusRole.conflict.color)
+        case .rejected(let reason):
+            Label(reason, systemImage: "xmark.octagon")
+                .foregroundStyle(NettworkStatusRole.conflict.color)
         }
     }
 }
@@ -282,12 +275,12 @@ private extension WorkOrderEvidenceState {
     var failedMessage: String? { if case let .failed(message) = self { message } else { nil } }
     var displayName: String {
         switch self {
-        case .preparing: "Sanitizing and staging"
-        case .prepared: "Prepared; awaiting authoritative work order"
+        case .preparing: "Preparing"
+        case .prepared: "Prepared, attached when you reserve"
         case .awaitingAuthorization: "A current evidence authorization is required"
         case .binding: "Binding to the confirmed work order"
-        case .bound: "Bound with an authoritative receipt"
-        case .cleaningUp: "Removing staged evidence"
+        case .bound: "Attached to the work order"
+        case .cleaningUp: "Removing evidence"
         case .cancelled: "Preparation cancelled"
         case .failed(let message): message
         }

@@ -39,7 +39,7 @@ struct IPAMWorkspaceScreen: View {
                 Section {
                     NettworkPageHeader(
                         "IP address management",
-                        subtitle: "Review scoped address space and stage complete, revision-aware changes for approval.",
+                        subtitle: "See prefixes, addresses and VLANs, and plan changes to them.",
                         systemImage: "point.3.connected.trianglepath.dotted"
                     )
                 }
@@ -62,23 +62,24 @@ struct IPAMWorkspaceScreen: View {
             guard await model.load(), !Task.isCancelled else { return }
             model.focus(on: focusedObject)
         }
+        .refreshesWithWorkspace { await model.load() }
         .sheet(item: $creationSheet) { kind in
             IPAMRecordCreationSheet(model: model, kind: kind)
         }
         .confirmationDialog(
-            "Stage prefix removal?",
+            "Remove this prefix?",
             isPresented: pendingPrefixRemovalDialog,
             titleVisibility: .visible,
             presenting: pendingPrefixRemoval
         ) { prefix in
-            Button("Stage removal", role: .destructive) {
+            Button("Add removal to work orders", role: .destructive) {
                 stagePrefixRemoval(prefix)
             }
             .accessibilityIdentifier("ipam.prefix-removal.confirm")
             Button("Cancel", role: .cancel) {}
                 .accessibilityIdentifier("ipam.prefix-removal.cancel")
         } message: { prefix in
-            Text("Stage removal of \(prefix.cidr) from the complete \(prefix.vrfID.description) layout? No authoritative IPAM record is changed here.")
+            Text("Adds a work order that removes \(prefix.cidr). Nothing changes until it is completed.")
         }
         .onChange(of: model.state) { _, state in
             statusAnnouncer.announce(ipamStateStatus(state))

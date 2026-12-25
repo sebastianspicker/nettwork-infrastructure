@@ -12,7 +12,7 @@ struct ScanIntakeScreen: View {
             Section {
                 NettworkPageHeader(
                     "Scan",
-                    subtitle: "Capture or paste an opaque label, then resolve it against the current scoped mirror.",
+                    subtitle: "Scan a Nettwork label, or paste its address, to open the object.",
                     systemImage: "qrcode.viewfinder"
                 )
             }
@@ -44,7 +44,11 @@ struct ScanIntakeScreen: View {
             resolutionStatus
         }
         .navigationTitle("Scan")
-        .task { await model.refreshCaptureAvailability() }
+        .task {
+            await model.refreshCaptureAvailability()
+            // Without a camera, typed or scanner input is the way in.
+            if !model.captureAvailability.canStart { isManualEntryFocused = true }
+        }
         .onChange(of: scenePhase) { _, phase in
             Task { await model.updateScenePhase(phase) }
         }
@@ -55,21 +59,8 @@ struct ScanIntakeScreen: View {
         return objectID
     }
 
-    private var resolutionDescription: String? {
-        switch model.resolutionState {
-        case .idle:
-            nil
-        case .resolving:
-            "Resolving the label against the current scoped mirror."
-        case .invalid(let reason), .unavailable(let reason):
-            reason
-        case .resolved:
-            "Label resolved."
-        }
-    }
-
     @ViewBuilder private var resolutionStatus: some View {
-        if let resolutionDescription {
+        if let resolutionDescription = model.resolutionState.message {
             switch model.resolutionState {
             case .resolving:
                 NettworkLoadingState("Resolving label")
@@ -136,7 +127,7 @@ private struct ScanCameraSection: View {
         if let reason = availability.reason { return reason }
         switch lifecycle {
         case .ready:
-            return "Scanner ready. Labels resolve only against the current scoped mirror."
+            return "Scanner ready. Only labels of this workspace open an object."
         case .requestingPermission:
             return "Requesting camera access."
         case .suspended:

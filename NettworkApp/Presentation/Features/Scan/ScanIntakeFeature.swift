@@ -19,6 +19,19 @@ enum ScanResolutionState: Equatable, Sendable {
     case invalid(String)
     case unavailable(String)
     case resolved(ObjectID)
+
+    var message: String? {
+        switch self {
+        case .idle:
+            nil
+        case .resolving:
+            "Looking up the label."
+        case .invalid(let reason), .unavailable(let reason):
+            reason
+        case .resolved:
+            "Label resolved."
+        }
+    }
 }
 
 enum ScanDestination: Equatable, Sendable {
@@ -106,6 +119,8 @@ final class ScanIntakeModel {
     func suspend() async {
         guard captureLifecycle == .ready else { return }
         invalidateResolutionAttempts()
+        // The abandoned lookup reports nothing, so its progress state must not stay.
+        if case .resolving = resolutionState { resolutionState = .idle }
         shouldResumeCapture = true
         await capture.stop()
         captureLifecycle = .suspended
@@ -171,11 +186,11 @@ final class ScanIntakeModel {
         let attempt = nextResolutionAttempt()
         destination = nil
         guard let scan = OpaqueScanParser.parse(rawValue) else {
-            resolutionState = .invalid("This is not a canonical opaque Nettwork object label.")
+            await report(.invalid("This is not a canonical opaque Nettwork object label."))
             return
         }
 
-        resolutionState = .resolving(scan.objectID)
+        await report(.resolving(scan.objectID))
         await resolutionQueue.acquire()
         guard attempt == resolutionAttempt else {
             await resolutionQueue.release()
@@ -198,14 +213,22 @@ final class ScanIntakeModel {
             destination = .objectDetails(scan.objectID)
             resolutionState = .resolved(scan.objectID)
         case .success(false):
-            resolutionState = .invalid("The label is valid but unavailable in this workspace or account.")
+            await report(.invalid("The label is valid but unavailable in this workspace or account."))
         case .failure:
-            resolutionState = .unavailable("The scoped local mirror could not resolve this label.")
+            await report(.unavailable("The label could not be looked up. Sync and try again."))
         }
+    }
+
+    /// Publishes the state, also on a camera view that covers this screen.
+    private func report(_ state: ScanResolutionState) async {
+        resolutionState = state
+        guard captureLifecycle == .ready, let message = state.message else { return }
+        await capture.showStatus(message)
     }
 
     private func startCapture() async {
         let generation = captureGeneration
+        await capture.setEndHandler { [weak self] in await self?.cancel() }
         do {
             try await capture.start()
             guard generation == captureGeneration else {

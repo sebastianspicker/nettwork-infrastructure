@@ -54,9 +54,7 @@ struct ProductionAuditExportDocument: Codable, Hashable, Sendable {
         material.append(Data(auditHeadSHA256.utf8))
         material.append(0)
         material.append(auditJSONL)
-        documentSHA256 = SHA256.hash(data: material)
-            .map { String(format: "%02x", $0) }
-            .joined()
+        documentSHA256 = SHA256.hash(data: material).lowercaseHexadecimal
     }
 }
 

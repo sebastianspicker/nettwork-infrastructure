@@ -43,7 +43,11 @@ struct InventoryExploreScreen: View {
             } header: {
                 Text("Results · \(model.results.count)")
             } footer: {
-                Text("Search by asset, hostname, address, cable, rack, or port.")
+                if model.hasReachedResultLimit {
+                    NettworkFooter("Only the first \(model.results.count) matches are shown. Refine your search to find the others.")
+                } else {
+                    NettworkFooter("Search by asset, hostname, address, cable, rack, or port.")
+                }
             }
         }
         .navigationTitle("Inventory")
@@ -53,6 +57,7 @@ struct InventoryExploreScreen: View {
             await model.loadHistory()
             await model.loadSiteOptions()
         }
+        .refreshesWithWorkspace { await model.refresh() }
         .task(id: model.query.text) {
             do {
                 try await Task.sleep(for: .milliseconds(250))

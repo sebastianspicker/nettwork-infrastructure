@@ -14,7 +14,7 @@ extension InventorySearchIndexBuilder {
     }
 
     static func stableObjectID(_ string: String) -> ObjectID {
-        let hex = SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+        let hex = SHA256.hash(data: Data(string.utf8)).lowercaseHexadecimal
         let value =
             "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
         guard let uuid = UUID(uuidString: value) else {

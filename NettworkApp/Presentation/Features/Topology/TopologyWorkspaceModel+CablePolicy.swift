@@ -1,9 +1,19 @@
+import FeatureContracts
 import NetworkModel
 
 extension TopologyWorkspaceModel {
     static func isCompatible(kind: CableKind, medium: PortMedium, connectorA: Connector, connectorB: Connector) -> Bool {
         compatibleKind(kind, medium: medium)
             && compatibleConnectors(medium: medium, connectorA: connectorA, connectorB: connectorB)
+    }
+
+    /// The two ports as ends A and B of the cable, or `nil` when the cable does not fit them.
+    static func endpoints(_ ports: [TopologyPortSnapshot], matching cable: TopologyCableSnapshot) -> [TopologyPortSnapshot]? {
+        let candidates = [ports, ports.reversed()]
+        return candidates.first { ends in
+            ends.count == 2 && ends.allSatisfy { $0.medium == cable.medium }
+                && ends[0].connector == cable.connectorA && ends[1].connector == cable.connectorB
+        }
     }
 
     private static func compatibleKind(_ kind: CableKind, medium: PortMedium) -> Bool {

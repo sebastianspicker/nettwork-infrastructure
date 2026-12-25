@@ -30,4 +30,4 @@ enum CanonicalActivationReceipt {
     }
 }
 
-enum HexDigest { static func string<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 { digest.map { String(format: "%02x", $0) }.joined() } }
+enum HexDigest { static func string<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 { digest.lowercaseHexadecimal } }

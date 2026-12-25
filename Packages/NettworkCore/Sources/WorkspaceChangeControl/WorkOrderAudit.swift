@@ -77,7 +77,7 @@ public struct AuditEvent: Identifiable, Codable, Hashable, Sendable {
 enum DeterministicWorkOrderObjectID {
     static func make(domain: String, seed: String) -> ObjectID {
         let material = Data("nettwork.\(domain).v1\0\(seed)".utf8)
-        let hex = SHA256.hash(data: material).map { String(format: "%02x", $0) }.joined()
+        let hex = SHA256.hash(data: material).lowercaseHexadecimal
         let value =
             "\(hex.prefix(8))-\(hex.dropFirst(8).prefix(4))-\(hex.dropFirst(12).prefix(4))-\(hex.dropFirst(16).prefix(4))-\(hex.dropFirst(20).prefix(12))"
         guard let uuid = UUID(uuidString: value) else {

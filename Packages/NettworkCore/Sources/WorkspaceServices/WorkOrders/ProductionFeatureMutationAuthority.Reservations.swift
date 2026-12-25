@@ -67,7 +67,8 @@ extension ProductionFeatureMutationAuthority {
             phase: "approve",
             material: .init()
         ) { current, commitTrusted in
-            try WorkOrderStateMachine.transition(
+            try requireRole(for: current, commitTrusted)
+            return try WorkOrderStateMachine.transition(
                 current,
                 to: .approved,
                 context: .init(actorID: commitTrusted.actor.cloudKitUserRecordName, at: commitTrusted.actorSnapshot.capturedAt)
@@ -86,6 +87,7 @@ extension ProductionFeatureMutationAuthority {
             phase: "begin-execution",
             material: .init()
         ) { current, commitTrusted in
+            try requireRole(for: current, commitTrusted)
             guard current.reservation?.id == reservationID,
                 current.intentDigest == intentDigest,
                 current.reservation?.acknowledgedByCloudKit != nil
@@ -110,6 +112,7 @@ extension ProductionFeatureMutationAuthority {
         _ = try await commitTransition(
             workOrderID: workOrderID, namespace: namespace, trusted: trusted, phase: "complete", material: material
         ) { authoritative, commitTrusted in
+            try requireRole(for: authoritative, commitTrusted)
             guard authoritative == current else {
                 throw ProductionFeatureMutationAuthorityError.invalidReservation
             }
@@ -136,7 +139,10 @@ extension ProductionFeatureMutationAuthority {
             guard [.reserved, .approved, .executing].contains(current.status) else {
                 throw ProductionFeatureMutationAuthorityError.invalidCancellationRequestState
             }
-            guard current.reservation?.ownerID == commitTrusted.actor.cloudKitUserRecordName else {
+            // If the owner is away, an administrator can start the release. Nothing is released before it is resolved.
+            guard let ownerID = current.reservation?.ownerID,
+                ownerID == commitTrusted.actor.cloudKitUserRecordName || commitTrusted.actor.role == .administrator
+            else {
                 throw ProductionFeatureMutationAuthorityError.cancellationNotRequested
             }
             return try WorkOrderStateMachine.requestCancellation(
@@ -145,7 +151,6 @@ extension ProductionFeatureMutationAuthority {
             )
         }
         guard updated.status == .cancellationRequested,
-            updated.reservation?.ownerID == trusted.actor.cloudKitUserRecordName,
             updated.cancellationHistory.last?.id != nil
         else {
             throw ProductionFeatureMutationAuthorityError.cancellationNotRequested

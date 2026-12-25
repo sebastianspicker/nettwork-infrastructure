@@ -70,7 +70,11 @@ extension AuthoritativeMutationValidator {
         submitted: WorkOrder,
         observedAt: Date
     ) throws {
-        guard immutableFieldsMatch(current, submitted) else {
+        // A completion is judged by the recorded start and the confirmed window, so it cannot bring its own.
+        guard immutableFieldsMatch(current, submitted),
+            submitted.status != .completed
+                || (submitted.executionStartedAt == current.executionStartedAt && submitted.reservation == current.reservation)
+        else {
             throw AuthoritativeMutationValidationError.invalidWorkOrderTransition
         }
         if current.status == submitted.status {
@@ -171,8 +175,10 @@ extension AuthoritativeMutationValidator {
         else {
             throw AuthoritativeMutationValidationError.reservationIntentMismatch
         }
-        guard acknowledgement.acknowledgedAt <= mutation.actor.capturedAt,
-            mutation.actor.capturedAt < acknowledgement.expiresAt
+        guard
+            WorkOrderReservationWindow.permits(
+                mutation.workOrder.status, executionStartedAt: mutation.workOrder.executionStartedAt, acknowledgement: acknowledgement,
+                at: mutation.actor.capturedAt)
         else {
             throw AuthoritativeMutationValidationError.reservationExpired
         }

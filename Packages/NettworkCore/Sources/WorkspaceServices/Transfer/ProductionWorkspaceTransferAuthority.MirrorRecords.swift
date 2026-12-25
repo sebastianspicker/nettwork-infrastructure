@@ -132,7 +132,8 @@ extension ProductionWorkspaceTransferAuthority {
             .workOrder, .reservationLock, .importedHistoricalReference,
         ]
         return hardDeleteTypes.contains(type)
-            ? WorkspaceTransferTombstone(deletedAt: deletedAt)
+            // The export is compared with what it decodes to, so the server date has to survive the round trip.
+            ? WorkspaceTransferTombstone(deletedAt: deletedAt.canonicalPayloadTimestamp)
             : nil
     }
 

@@ -28,7 +28,6 @@ private struct WorkbenchAppShell: View {
 
     var body: some View {
         workspace.features.workbench(router: router)
-            .appDestinations()
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     WorkspaceSyncButton()
@@ -38,18 +37,12 @@ private struct WorkbenchAppShell: View {
 }
 
 private struct CompactAppShell: View {
-    let router: AppRouter
-    @State private var selectedTab: CompactTab = .explore
-    @State private var explorePath: [AppRoute] = []
-    @State private var workOrdersPath: [AppRoute] = []
-    @State private var tracePath: [AppRoute] = []
-    @State private var ipamPath: [AppRoute] = []
-    @State private var morePath: [AppRoute] = []
+    @Bindable var router: AppRouter
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: $router.compactTab) {
             ForEach(CompactTab.allCases) { tab in
-                NavigationStack(path: binding(for: tab)) {
+                NavigationStack(path: path(of: tab)) {
                     CompactTabHome(tab: tab)
                         .appDestinations()
                 }
@@ -64,19 +57,13 @@ private struct CompactAppShell: View {
         .onChange(of: router.deepLinkRequest, initial: true) { _, request in
             guard let request else { return }
             router.deepLinkRequest = nil
-            selectedTab = .explore
-            explorePath = [request.route]
+            router.compactTab = .explore
+            router.compactPaths[.explore] = [request.route]
         }
     }
 
-    private func binding(for tab: CompactTab) -> Binding<[AppRoute]> {
-        switch tab {
-        case .explore: $explorePath
-        case .workOrders: $workOrdersPath
-        case .trace: $tracePath
-        case .ipam: $ipamPath
-        case .more: $morePath
-        }
+    private func path(of tab: CompactTab) -> Binding<[AppRoute]> {
+        Binding(get: { router.compactPaths[tab] ?? [] }, set: { router.compactPaths[tab] = $0 })
     }
 }
 
@@ -140,6 +127,10 @@ private struct AppRouteView: View {
             workspace.features.destination(for: section)
         case .object(let identifier):
             workspace.features.destination(for: ObjectID(identifier))
+        case .trace(let portID):
+            workspace.features.trace(from: portID)
+        case .rack(let objectID):
+            workspace.features.rack(containing: objectID)
         }
     }
 }
@@ -188,7 +179,8 @@ private struct WorkspaceSyncButton: View {
     }
 }
 
-private extension View {
+extension View {
+    /// Resolves every `AppRoute` pushed inside the surrounding navigation stack.
     func appDestinations() -> some View {
         navigationDestination(for: AppRoute.self) { route in
             AppRouteView(route: route)

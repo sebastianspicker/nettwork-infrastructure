@@ -121,8 +121,12 @@ extension SwiftDataPersistenceStore {
         try transaction {
             try validateActiveLease(for: record.namespace)
             let model = try LocalQuarantineModel(record: record)
-            guard try quarantineModel(matching: model.storageKey) == nil else { return }
-            modelContext.insert(model)
+            if let existing = try quarantineModel(matching: model.storageKey) {
+                // The evidence stays as first captured; the row only becomes open again.
+                existing.capturedAt = max(existing.capturedAt, model.capturedAt)
+            } else {
+                modelContext.insert(model)
+            }
         }
     }
 
@@ -145,44 +149,13 @@ extension SwiftDataPersistenceStore {
             .filter { $0.namespace == namespace }.sorted { $0.capturedAt < $1.capturedAt }
     }
 
-    public func quarantineCount(in namespace: PersistenceNamespace) throws -> Int {
-        try validateActiveLease(for: namespace)
+    /// Records rejected since the last batch that was applied. A batch is applied as a whole and the next fetch
+    /// starts where the last applied one ended, so an applied batch settles every earlier rejection. The rows stay as evidence.
+    public func openQuarantineCount(in namespace: PersistenceNamespace) throws -> Int {
+        let appliedAt = try syncState(in: namespace)?.lastSuccessfulServerContact ?? .distantPast
         let key = PersistenceNamespaceKey.value(for: namespace)
-        let descriptor = FetchDescriptor<LocalQuarantineModel>(predicate: #Predicate { $0.namespaceKey == key })
-        return try modelContext.fetchCount(descriptor)
-    }
-
-    /// A rebuild clears only reconstructable mirror and sync cursor data.
-    /// Pending intent, receipts, conflicts, attachments, quarantine data, and
-    /// record-name identities remain durable evidence for replay or manual
-    /// reconciliation. Identity evidence is retained so a later CloudKit
-    /// deletion remains attributable after the mirror itself is rebuilt.
-    public func rebuildMirror(in namespace: PersistenceNamespace) throws -> MirrorRebuildResult {
-        try transaction {
-            try validateActiveLease(for: namespace)
-            let key = PersistenceNamespaceKey.value(for: namespace)
-            let mirrors = try mirrorModels(namespaceKey: key)
-            let inventoryIndex = try inventorySearchIndexModels(namespaceKey: key)
-            let inventoryProjectionNodes = try inventoryProjectionNodeModels(namespaceKey: key)
-            let inventoryProjectionEdges = try inventoryProjectionEdgeModels(namespaceKey: key)
-            let inventoryProjectionState = try inventoryProjectionStateModel(matching: key)
-            let operations = try unacceptedOperations(namespace: namespace)
-            let receipts = try receiptModels(namespaceKey: key)
-            let conflicts = try conflictModels(namespaceKey: key)
-            let states = try syncStateModels(namespaceKey: key)
-            let visibility = try workspaceVisibilityStateModel(matching: key)
-            mirrors.forEach(modelContext.delete)
-            inventoryIndex.forEach(modelContext.delete)
-            inventoryProjectionNodes.forEach(modelContext.delete)
-            inventoryProjectionEdges.forEach(modelContext.delete)
-            if let inventoryProjectionState { modelContext.delete(inventoryProjectionState) }
-            states.forEach(modelContext.delete)
-            if let visibility { modelContext.delete(visibility) }
-            return MirrorRebuildResult(
-                deletedMirrorCount: mirrors.count,
-                preservedOperationIDs: operations.map(\.operationID).sorted(),
-                preservedReceiptCount: receipts.count, preservedConflictCount: conflicts.count)
-        }
+        return try modelContext.fetchCount(
+            FetchDescriptor<LocalQuarantineModel>(predicate: #Predicate { $0.namespaceKey == key && $0.capturedAt > appliedAt }))
     }
 
     // MARK: Read repositories

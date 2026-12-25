@@ -16,7 +16,7 @@ extension SwiftDataCloudMirrorStore {
     public func syncStatus(namespace: PersistenceNamespace) async throws -> CloudMirrorStatus {
         _ = try requireOpen(namespace)
         let outbox = try await persistence.status(in: namespace)
-        let quarantineCount = try await persistence.quarantineCount(in: namespace)
+        let quarantineCount = try await persistence.openQuarantineCount(in: namespace)
         let conflictCount = try await persistence.unresolvedConflictCount(in: namespace)
         let state = try await persistence.syncState(in: namespace)
         return CloudMirrorStatus(

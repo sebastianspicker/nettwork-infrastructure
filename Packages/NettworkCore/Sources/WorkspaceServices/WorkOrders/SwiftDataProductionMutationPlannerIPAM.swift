@@ -47,7 +47,7 @@ extension SwiftDataProductionMutationPlanner {
         }
         snapshot.vrfs[vrf.id] = result.vrf
         try changes.save(result.vrf, recordType: WorkspaceRecordType.Legacy.vrf)
-        for prefix in result.prefixes {
+        for prefix in result.prefixes where snapshot.prefixes[prefix.id] != prefix {
             snapshot.prefixes[prefix.id] = prefix
             try changes.save(prefix, recordType: WorkspaceRecordType.Legacy.prefix)
         }

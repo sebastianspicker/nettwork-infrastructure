@@ -125,7 +125,7 @@ public struct LocalQuarantineRecord: Codable, Hashable, Sendable, Identifiable {
         var bytes = try PersistenceCoding.encode(
             Rejection(resourceKey: resourceKey, recordType: recordType, category: String(describing: failure.category), message: failure.message))
         bytes.append(payload)  // the JSON header is self-delimiting, so the concatenation is unambiguous
-        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: bytes).lowercaseHexadecimal
     }
 }
 
@@ -145,7 +145,7 @@ public enum PersistenceNamespaceKey {
             namespace.cloudKitAccountRecordName, namespace.workspaceID.description, namespace.zoneName,
             namespace.zoneOwnerRecordName, String(namespace.sessionGeneration),
         ].joined(separator: "\u{1F}")
-        return SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(source.utf8)).lowercaseHexadecimal
     }
 
     public static func storageKey(namespace: PersistenceNamespace, identity: String) -> String {

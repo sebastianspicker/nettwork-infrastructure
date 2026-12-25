@@ -47,19 +47,23 @@ public actor SwiftDataCloudRecordNameIdentityIndex: CloudRecordNameIdentityIndex
     public func store(_ identity: CloudRecordNameIdentity, in requestedNamespace: PersistenceNamespace, maximumEntries requestedMaximumEntries: Int)
         async throws
     {
+        try await store([identity], in: requestedNamespace, maximumEntries: requestedMaximumEntries)
+    }
+
+    public func store(_ identities: [CloudRecordNameIdentity], in requestedNamespace: PersistenceNamespace, maximumEntries requestedMaximumEntries: Int)
+        async throws
+    {
         try requireNamespace(requestedNamespace)
         guard requestedMaximumEntries == maximumEntries else {
             throw SwiftDataCloudRecordNameIdentityIndexError.capacityConfigurationMismatch(expected: maximumEntries, received: requestedMaximumEntries)
         }
-        try validateIdentity(
-            recordName: identity.recordName, resourceKey: identity.resourceKey, recordType: identity.recordType,
-            schemaVersion: identity.schemaVersion, systemFields: identity.systemFields, changeTag: identity.changeTag)
-
-        try await persistence.storeCloudRecordNameIdentity(
-            localIdentity(from: identity),
-            in: namespace,
-            maximumEntries: maximumEntries
-        )
+        for identity in identities {
+            try validateIdentity(
+                recordName: identity.recordName, resourceKey: identity.resourceKey, recordType: identity.recordType,
+                schemaVersion: identity.schemaVersion, systemFields: identity.systemFields, changeTag: identity.changeTag)
+        }
+        try await persistence.storeCloudRecordNameIdentities(
+            identities.map { localIdentity(from: $0) }, in: namespace, maximumEntries: maximumEntries)
     }
 
     /// Rebuilds durable entries from the verified mirror in one atomic store

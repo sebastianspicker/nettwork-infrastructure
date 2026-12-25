@@ -4,7 +4,6 @@ import NetworkModel
 import SwiftUI
 
 struct TraceStartScreen: View {
-    let model: TraceInspectionModel
     @Bindable var inventory: InventoryExploreModel
 
     var body: some View {
@@ -19,19 +18,12 @@ struct TraceStartScreen: View {
             await inventory.loadSiteOptions()
             await inventory.search()
         }
-        .navigationDestination(for: AppTraceRoute.self) { route in
-            TraceInspectionScreen(model: model, startPortID: route.portID)
-        }
     }
 
     private var selectedPort: InventorySearchResult? {
         guard let result = inventory.selectedDetails?.result, result.kind == .port else { return nil }
         return result
     }
-}
-
-struct AppTraceRoute: Hashable {
-    let portID: ObjectID
 }
 
 private struct TraceSelectedPortSection: View {
@@ -50,20 +42,20 @@ private struct TraceSelectedPortSection: View {
                         .foregroundStyle(Color.nettworkAccent)
                 }
 
-                NavigationLink(value: AppTraceRoute(portID: port.id)) {
-                    Label("Inspect trace", systemImage: "arrow.triangle.branch")
+                NavigationLink(value: AppRoute.trace(port.id)) {
+                    Label("Follow the cable", systemImage: "arrow.triangle.branch")
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("trace.inspect")
             } header: {
                 Text("Start from the selected port")
             } footer: {
-                Text("Inspect the mirrored physical and logical path from this port.")
+                NettworkFooter("Shows every port, panel and cable up to the other end.")
             }
         } else {
             NettworkNotice(
                 "Choose a starting port",
-                message: "Search the scoped local inventory or scan a privacy-safe label before starting a trace."
+                message: "Search for a port below, or scan its label and choose “Follow the cable” there."
             )
             .listRowInsets(EdgeInsets())
         }
@@ -86,7 +78,7 @@ private struct TracePortSearchSection: View {
         } header: {
             Text("Find a starting port")
         } footer: {
-            Text("Search stays within the active account-scoped local mirror.")
+            if results.count == 50 { NettworkFooter("Only the first 50 ports are shown. Narrow the search.") }
         }
     }
 
@@ -117,7 +109,7 @@ private struct TracePortSearchSection: View {
             NettworkEmptyState(
                 "No matching ports",
                 systemImage: "magnifyingglass",
-                message: "Adjust the site or search terms in the active account-scoped local mirror."
+                message: "Try another site or a shorter search text."
             )
         } else {
             ForEach(results) { result in
@@ -156,7 +148,7 @@ private struct TracePortResultRow: View {
             }
         }
         .accessibilityLabel("Port, \(result.title), \(result.subtitle)")
-        .accessibilityValue(result.isConflicted ? "Conflict" : result.isPending ? "Pending work" : "Available")
+        .accessibilityValue(result.isConflicted ? "Conflict" : result.isPending ? "Pending work" : "")
     }
 }
 
@@ -166,7 +158,7 @@ private struct TraceIdentifierSection: View {
     var body: some View {
         Section {
             DisclosureGroup {
-                TextField("Port UUID", text: $portIdentifier)
+                TextField("Port identifier", text: $portIdentifier)
                     #if os(iOS)
                         .textInputAutocapitalization(.never)
                     #endif
@@ -174,15 +166,15 @@ private struct TraceIdentifierSection: View {
                     .font(NettworkTypography.identifier)
                     .accessibilityIdentifier("trace.start-port")
                 if let uuid = UUID(uuidString: portIdentifier) {
-                    NavigationLink("Inspect trace", value: AppTraceRoute(portID: ObjectID(uuid)))
+                    NavigationLink("Follow the cable", value: AppRoute.trace(ObjectID(uuid)))
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("trace.inspect-identifier")
                 }
             } label: {
-                Label("Use an opaque identifier", systemImage: "number")
+                Label("Use a port identifier", systemImage: "number")
             }
         } footer: {
-            Text("Direct identifiers are intended for support and privacy-safe handoff workflows.")
+            NettworkFooter("Paste an identifier copied from a trace or an object.")
         }
     }
 }

@@ -125,15 +125,23 @@ extension SwiftDataPersistenceStore {
 
     public func data(for id: ObjectID, namespace: PersistenceNamespace) async throws -> Data {
         try validateActiveLease(for: namespace)
-        let associatedRecords = try mirrorModels(
-            namespaceKey: PersistenceNamespaceKey.value(for: namespace)
-        ).map { try decodeMirror($0, namespace: namespace) }.filter { $0.recordAssetMetadata?.id == id }
-        if !associatedRecords.isEmpty,
-            try !associatedRecords.contains(where: { try isVisibleToFeatureProjection($0, in: namespace) })
-        {
-            throw PersistenceStoreError.missingAttachment(id)
-        }
+        if try !isAttachmentVisible(id, in: namespace) { throw PersistenceStoreError.missingAttachment(id) }
         return try await readAttachmentFile(id: id, namespace: namespace)
+    }
+
+    /// An attachment that belongs to a mirror record is as visible as that record; any other attachment is visible.
+    /// The owner index answers this without decoding the mirror. Only when it has no matching row are all records read.
+    private func isAttachmentVisible(_ id: ObjectID, in namespace: PersistenceNamespace) throws -> Bool {
+        if let owner = try mirrorAssetOwnerModel(assetID: id, namespace: namespace),
+            let key = try? PersistenceCoding.decode(ResourceKey.self, from: owner.ownerKeyData),
+            let record = try storedLocalMirror(for: key, in: namespace), record.recordAssetMetadata?.id == id
+        {
+            return try isVisibleToFeatureProjection(record, in: namespace)
+        }
+        let associatedRecords = try mirrorModels(namespaceKey: PersistenceNamespaceKey.value(for: namespace))
+            .map { try decodeMirror($0, namespace: namespace) }
+            .filter { $0.recordAssetMetadata?.id == id }
+        return try associatedRecords.isEmpty || associatedRecords.contains { try isVisibleToFeatureProjection($0, in: namespace) }
     }
 
     /// Reads an attachment through the mirror record that references it, so the

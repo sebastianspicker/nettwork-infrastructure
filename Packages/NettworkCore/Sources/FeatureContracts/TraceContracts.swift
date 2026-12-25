@@ -23,14 +23,18 @@ public struct TraceNodeSnapshot: Identifiable, Sendable {
     public let faceName: String
     public let roomRack: String
     public let logicalContext: [String]
+    public let connector: Connector
 
-    public init(id: ObjectID, deviceName: String, portLabel: String, faceName: String, roomRack: String, logicalContext: [String]) {
+    public init(
+        id: ObjectID, deviceName: String, portLabel: String, faceName: String, roomRack: String, logicalContext: [String], connector: Connector = .rj45
+    ) {
         self.id = id
         self.deviceName = deviceName
         self.portLabel = portLabel
         self.faceName = faceName
         self.roomRack = roomRack
         self.logicalContext = logicalContext
+        self.connector = connector
     }
 }
 
@@ -43,19 +47,23 @@ public struct TraceSegmentSnapshot: Identifiable, Sendable {
     /// command and resource set for this exact segment. The operator still
     /// supplies the reviewed title, ticket, and notes before staging.
     public let workOrderRequest: TopologyWorkOrderRequest?
+    /// An open work order already covers this cable.
+    public let isPlanned: Bool
 
     public init(
         id: String,
         kind: TraceSegmentKind,
         label: String,
         detail: String? = nil,
-        workOrderRequest: TopologyWorkOrderRequest? = nil
+        workOrderRequest: TopologyWorkOrderRequest? = nil,
+        isPlanned: Bool = false
     ) {
         self.id = id
         self.kind = kind
         self.label = label
         self.detail = detail
         self.workOrderRequest = workOrderRequest
+        self.isPlanned = isPlanned
     }
 }
 

@@ -1,8 +1,8 @@
+<!-- markdownlint-disable MD013 -->
+
 # Contributing to Nettwork
 
 > **This repository is archived.** It no longer accepts issues, pull requests or security reports, and no fixes will be released. You are welcome to fork it; see [ARCHIVE.md](ARCHIVE.md).
-
-<!-- markdownlint-disable MD013 -->
 
 Start with the [README](README.md) to try the demo or build the app. The
 [development guide](docs/DEVELOPMENT.md) covers the toolchain and validation
@@ -36,7 +36,7 @@ Install the tooling described in [Development](docs/DEVELOPMENT.md) first.
 
 | Change | Checks |
 | --- | --- |
-| Documentation | `make lint-docs`, `make check-whitespace`, and check links and images |
+| Documentation | `make lint-docs`, `git diff --check`, and check links and images |
 | Browser demo | `make check-web` and test the changed flow at desktop and mobile sizes |
 | Swift source or build configuration | `make verify-source`, `make verify-package`, and `make verify-native` |
 

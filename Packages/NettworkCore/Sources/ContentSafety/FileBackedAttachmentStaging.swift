@@ -195,6 +195,6 @@ public actor FileBackedPrivateAttachmentStaging: PrivateAttachmentStaging {
             namespace.accountRecordName, namespace.workspaceID.description, namespace.zoneName,
             namespace.zoneOwnerRecordName, String(namespace.sessionGeneration),
         ].joined(separator: "\u{0}")
-        return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(material.utf8)).lowercaseHexadecimal
     }
 }

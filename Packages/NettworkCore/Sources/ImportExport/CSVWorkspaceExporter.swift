@@ -72,6 +72,7 @@ public struct CSVWorkspaceExportDocument: Hashable, Sendable {
 
 public enum CSVWorkspaceExportError: Error, Equatable, Sendable {
     case nonFiniteNumber(String)
+    case valueTooLarge(table: String)
 }
 
 /// Encodes the complete published CSV schema from typed domain values. Values
@@ -99,7 +100,9 @@ public enum CSVWorkspaceExporter {
                 + tableRecords.map { record in
                     template.columns.map { Self.crlfLineBreaks(record.values[$0] ?? "") }
                 }
-            try validate(rows: rows)
+            do { try validate(rows: rows) } catch CSVImportError.cellTooLarge {
+                throw CSVWorkspaceExportError.valueTooLarge(table: table.rawValue)
+            }
             let bytes = CSVExport.encode(rows: rows)
             guard bytes.count <= CSVImportLimits.maximumFileBytes else { throw CSVImportError.fileTooLarge }
             guard totalBytes <= CSVImportLimits.maximumImportBytes - bytes.count else {
