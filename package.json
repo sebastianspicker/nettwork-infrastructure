@@ -23,10 +23,10 @@
   "license": "MIT",
   "overrides": {
     "eslint": {
-      "minimatch": "11.0.22"
+      "minimatch": "11.0.25"
     },
     "@eslint/config-array": {
-      "minimatch": "11.0.22"
+      "minimatch": "11.0.25"
     },
     "markdownlint": {
       "re2js": "2.8.7"
